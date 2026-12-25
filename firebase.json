@@ -1,0 +1,21 @@
+{
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "CiteMate",
+        "supportEmail": "adamabdelbarey@gmail.com",
+        "authorizedRedirectUris": [
+          "https://citemate-evidence.firebaseapp.com/__/auth/handler",
+          "https://citemate-adam.vercel.app",
+          "http://localhost:3000"
+        ]
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json",
+    "location": "nam5"
+  }
+}

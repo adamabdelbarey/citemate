@@ -1,0 +1,30 @@
+# Dependencies & virtual environments
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Next.js & Vercel build artifacts
+.next/
+out/
+.vercel/
+*.tsbuildinfo
+
+# Secrets & environment files
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Local data & media production assets
+data/
+trailer_production/
+.agents/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,1197 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  AlertCircle,
+  ArrowUp,
+  Brain,
+  Calendar,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Database,
+  FileText,
+  FolderKanban,
+  FolderPlus,
+  KeyRound,
+  Loader2,
+  Lock,
+  Mic,
+  MicOff,
+  MoreVertical,
+  Paperclip,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Target,
+  X,
+} from "lucide-react";
+import { useAuth } from "@/components/providers";
+import { transcribeAudioWithGemini } from "@/lib/ai-research-engine";
+import { readFullUploadedFile, type ExtractedFileResult } from "@/lib/file-reader";
+import { getUserGeminiKey, type ProjectDoc, type SessionConfig, type SessionIntention } from "@/lib/firestore-db";
+import { cn } from "@/lib/utils";
+
+type OpenMenu = null | "hub" | "project" | "intention" | "dates" | "databases" | "access" | "outputs";
+
+export const INTENTION_OPTIONS: Array<{
+  id: SessionIntention;
+  label: string;
+  short: string;
+  desc: string;
+}> = [
+  { id: "support", label: "Find supporting sources", short: "Support", desc: "Scan full papers for direct or partial supporting quotes." },
+  { id: "verify", label: "Find strongest evidence", short: "Best fit", desc: "Strictly screen papers and keep only verified supporting lines." },
+  { id: "question", label: "Answer a research question", short: "Question", desc: "Locate studies and official datasets answering a question." },
+  { id: "topic", label: "Explore topic literature", short: "Topic", desc: "Map peer-reviewed research and UN/World Bank data." },
+];
+
+export const DATABASE_OPTIONS = [
+  { id: "openalex", name: "OpenAlex" },
+  { id: "mdpi", name: "MDPI (Open Access)" },
+  { id: "un_stats", name: "UN Stats & World Bank" },
+  { id: "crossref", name: "Crossref" },
+  { id: "europe_pmc", name: "Europe PMC / PubMed" },
+];
+
+export const OUTPUT_OPTIONS = [
+  { id: "highlighted_pdfs", label: "Highlighted PDFs with coordinates" },
+  { id: "exact_passages", label: "Exact supporting passages" },
+  { id: "in_text_citations", label: "In-text citations" },
+  { id: "apa7_references", label: "APA 7 references" },
+  { id: "other_citations", label: "IEEE, MLA, Chicago, Harvard" },
+];
+
+export interface ComposerQuoteChip {
+  id: number;
+  label: string;
+  text: string;
+  meta?: string;
+}
+
+export interface ComposerQueuedItem {
+  id: string;
+  text: string;
+  files: ExtractedFileResult[];
+}
+
+export function ResearchComposer({
+  config,
+  onChangeConfig,
+  onSubmit,
+  onStop,
+  queuedItems,
+  onRemoveQueued,
+  placeholder = "Ask anything, paste a claim, or attach full files...",
+  isBusy = false,
+  submitLabel = "Send",
+  memoryEnabled = true,
+  onToggleMemory,
+  hasGeminiKey = false,
+  onOpenGeminiModal,
+  popoverDirection = "down",
+  autoFocus = false,
+  compact = false,
+  initialText = "",
+  prefill = null,
+  prefillQuote = null,
+  filePickTrigger = 0,
+  projects,
+  selectedProjectId,
+  onSelectProject,
+}: {
+  config: SessionConfig;
+  onChangeConfig: (next: SessionConfig) => void;
+  onSubmit: (payload: { text: string; files: ExtractedFileResult[] }) => Promise<void> | void;
+  onStop?: () => void;
+  queuedItems?: ComposerQueuedItem[];
+  onRemoveQueued?: (id: string) => void;
+  placeholder?: string;
+  isBusy?: boolean;
+  submitLabel?: string;
+  memoryEnabled?: boolean;
+  onToggleMemory?: () => void;
+  hasGeminiKey?: boolean;
+  onOpenGeminiModal?: () => void;
+  popoverDirection?: "up" | "down";
+  autoFocus?: boolean;
+  compact?: boolean;
+  initialText?: string;
+  prefill?: { id: number; text: string } | null;
+  prefillQuote?: ComposerQuoteChip | null;
+  filePickTrigger?: number;
+  projects?: ProjectDoc[];
+  selectedProjectId?: string;
+  onSelectProject?: (projectId: string) => void;
+}) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const { user } = useAuth();
+  const [text, setText] = useState(initialText);
+  const [quotes, setQuotes] = useState<ComposerQuoteChip[]>([]);
+  const [isListening, setIsListening] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+  const [files, setFiles] = useState<ExtractedFileResult[]>([]);
+  const [readingFiles, setReadingFiles] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const recognitionRef = useRef<any>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const baseVoiceTextRef = useRef("");
+  const finalVoiceTextRef = useRef("");
+
+  const releaseMicStream = () => {
+    const s = mediaStreamRef.current;
+    if (s) {
+      s.getTracks().forEach((tr) => {
+        try {
+          tr.enabled = false;
+          tr.stop();
+        } catch {
+          // ignore
+        }
+      });
+      mediaStreamRef.current = null;
+    }
+  };
+
+  const stopAllAudio = () => {
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      try {
+        rec.onresult = null;
+        rec.onend = null;
+        rec.onerror = null;
+        rec.abort?.();
+        rec.stop?.();
+      } catch {
+        // ignore
+      }
+    }
+    const mr = mediaRecorderRef.current;
+    if (mr && mr.state !== "inactive") {
+      try {
+        mr.stop();
+      } catch {
+        // ignore
+      }
+    }
+    releaseMicStream();
+    setIsListening(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      stopAllAudio();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const startMediaRecorderFallback = async (existingStream?: MediaStream | null) => {
+    try {
+      const stream = existingStream || (await navigator.mediaDevices.getUserMedia({ audio: true }));
+      mediaStreamRef.current = stream;
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : MediaRecorder.isTypeSupported("audio/mp4")
+            ? "audio/mp4"
+            : "";
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        // Immediately disable & release microphone hardware tracks the instant recording ends
+        releaseMicStream();
+        mediaRecorderRef.current = null;
+        setIsListening(false);
+
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        audioChunksRef.current = [];
+        if (blob.size < 250) return;
+
+        if (!user) {
+          setError("Sign in and connect your API key to transcribe audio.");
+          return;
+        }
+        setIsTranscribing(true);
+        try {
+          const apiKey = await getUserGeminiKey(user.uid);
+          if (!apiKey) {
+            setError("Connect your API key in Settings for voice transcription on this browser.");
+            return;
+          }
+          const buf = await blob.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let binary = "";
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          }
+          const b64 = btoa(binary);
+          const transcript = await transcribeAudioWithGemini(
+            apiKey,
+            b64,
+            (blob.type || "audio/webm").split(";")[0]
+          );
+          if (transcript) {
+            const base = baseVoiceTextRef.current;
+            setText(base ? `${base} ${transcript}` : transcript);
+            textareaRef.current?.focus();
+          } else {
+            setError("Could not transcribe speech. Try speaking closer to the microphone.");
+          }
+        } catch {
+          setError("Audio transcription failed. Check your connection and try again.");
+        } finally {
+          releaseMicStream();
+          setIsTranscribing(false);
+        }
+      };
+
+      recorder.start();
+      setIsListening(true);
+    } catch {
+      releaseMicStream();
+      setError("Microphone access was denied. Allow mic permission in your browser settings.");
+      setIsListening(false);
+    }
+  };
+
+  const toggleVoiceInput = async () => {
+    if (isListening) {
+      const mr = mediaRecorderRef.current;
+      if (mr && mr.state !== "inactive") {
+        // triggers onstop which immediately releases mic tracks and transcribes
+        mr.stop();
+        return;
+      }
+      stopAllAudio();
+      textareaRef.current?.focus();
+      return;
+    }
+
+    if (typeof window === "undefined") return;
+    if (!window.isSecureContext && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
+      setError("Microphone requires http://localhost:3000 or HTTPS.");
+      return;
+    }
+
+    setError(null);
+    baseVoiceTextRef.current = text.trim();
+    finalVoiceTextRef.current = "";
+
+    let permStream: MediaStream | null = null;
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        permStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch {
+        setError("Microphone blocked. Allow mic permission in the browser address bar and retry.");
+        return;
+      }
+    }
+
+    const w = window as any;
+    const SpeechRec = w?.SpeechRecognition || w?.webkitSpeechRecognition;
+
+    if (!SpeechRec) {
+      await startMediaRecorderFallback(permStream);
+      return;
+    }
+
+    // Immediately disable temporary permission stream before SpeechRecognition acquires mic
+    permStream?.getTracks().forEach((tr) => {
+      try {
+        tr.enabled = false;
+        tr.stop();
+      } catch {
+        // ignore
+      }
+    });
+    permStream = null;
+
+    const rec = new SpeechRec();
+    rec.lang = navigator.language || "en-US";
+    rec.interimResults = true;
+    rec.continuous = true;
+    rec.maxAlternatives = 1;
+
+    let fellBack = false;
+    rec.onresult = (event: any) => {
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const res = event.results[i];
+        const seg = (res?.[0]?.transcript || "").trim();
+        if (!seg) continue;
+        if (res.isFinal) {
+          finalVoiceTextRef.current = `${finalVoiceTextRef.current} ${seg}`.trim();
+        } else {
+          interim = `${interim} ${seg}`.trim();
+        }
+      }
+      const spoken = `${finalVoiceTextRef.current} ${interim}`.trim();
+      const base = baseVoiceTextRef.current;
+      setText(base ? `${base} ${spoken}` : spoken);
+    };
+
+    rec.onerror = async (event: any) => {
+      const code = String(event?.error || "");
+      if (code === "no-speech" || code === "aborted") {
+        releaseMicStream();
+        return;
+      }
+      if (code === "network" || code === "service-not-allowed") {
+        fellBack = true;
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
+        await startMediaRecorderFallback();
+        return;
+      }
+      releaseMicStream();
+      recognitionRef.current = null;
+      setError(
+        code === "not-allowed"
+          ? "Microphone permission denied. Click the lock/mic icon in your browser address bar."
+          : code === "audio-capture"
+            ? "No microphone detected. Check your input device."
+            : `Microphone error: ${code || "unknown"}`
+      );
+      setIsListening(false);
+    };
+
+    rec.onend = () => {
+      if (!fellBack) {
+        releaseMicStream();
+        setIsListening(false);
+        recognitionRef.current = null;
+        textareaRef.current?.focus();
+      }
+    };
+
+    try {
+      recognitionRef.current = rec;
+      rec.start();
+      setIsListening(true);
+    } catch {
+      await startMediaRecorderFallback();
+    }
+  };
+
+  useEffect(() => {
+    if (initialText && !text) setText(initialText);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialText]);
+
+  useEffect(() => {
+    if (!prefill) return;
+    setText(prefill.text);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      const len = prefill.text.length;
+      textareaRef.current?.setSelectionRange(len, len);
+    });
+  }, [prefill]);
+
+  useEffect(() => {
+    if (!prefillQuote) return;
+    setQuotes((prev) =>
+      prev.some((q) => q.id === prefillQuote.id) ? prev : [...prev.slice(-3), prefillQuote]
+    );
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  }, [prefillQuote]);
+
+  useEffect(() => {
+    if (filePickTrigger > 0) {
+      fileRef.current?.click();
+    }
+  }, [filePickTrigger]);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onDoc = (e: Event) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenu(null);
+    };
+    document.addEventListener("pointerdown", onDoc, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDoc, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [openMenu]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const minH = compact ? 54 : 110;
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, minH), 240)}px`;
+  }, [text, compact]);
+
+  const handleAttach = async (fileList: FileList | null) => {
+    if (!fileList?.length) return;
+    setError(null);
+    setReadingFiles(true);
+    try {
+      const next: ExtractedFileResult[] = [];
+      for (const f of Array.from(fileList)) {
+        next.push(await readFullUploadedFile(f));
+      }
+      setFiles((prev) => [...prev, ...next]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not read attached file.");
+    } finally {
+      setReadingFiles(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const handleSend = async () => {
+    const trimmed = text.trim();
+    if (!trimmed && !files.length && !quotes.length) return;
+    if (isListening) stopAllAudio();
+    const quoteBlock = quotes
+      .map((q) => `> ${q.label}${q.meta ? ` (${q.meta})` : ""}: ${q.text}`)
+      .join("\n");
+    const payloadText = quoteBlock
+      ? trimmed
+        ? `${quoteBlock}\n\n${trimmed}`
+        : quoteBlock
+      : trimmed;
+    const payloadFiles = [...files];
+    setText("");
+    setFiles([]);
+    setQuotes([]);
+    setOpenMenu(null);
+    setError(null);
+    await onSubmit({ text: payloadText, files: payloadFiles });
+  };
+
+  const activeIntention = INTENTION_OPTIONS.find((i) => i.id === config.intention) || INTENTION_OPTIONS[0];
+  const activeProjectName =
+    (projects || []).find((p) => p.id === selectedProjectId)?.name || "General";
+  const dateLabel =
+    config.dateMode === "any"
+      ? "Any date"
+      : config.dateMode === "recent"
+        ? `Since ${new Date().getFullYear() - 3}`
+        : config.dateFrom || config.dateTo
+          ? `${(config.dateFrom || "").slice(0, 4)}–${(config.dateTo || "").slice(0, 4)}`
+          : "Custom dates";
+  const dbLabel =
+    config.databaseMode === "all" ? "All sources" : `${config.selectedDatabases.length} DBs`;
+  const accessLabel =
+    config.accessFilter === "open_only" ? "OA PDFs" : config.accessFilter === "paid_ok" ? "Paid OK" : "Free & paid";
+
+  const toggleArr = (arr: string[], v: string) =>
+    arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
+
+  const hasContentToSend = Boolean(text.trim() || files.length || quotes.length);
+
+  return (
+    <div ref={rootRef} className="relative w-full">
+      {/* Floating queued messages tray positioned directly above the text field */}
+      {queuedItems && queuedItems.length > 0 && (
+        <div className="absolute bottom-full left-0 right-0 mb-2 z-30 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)]/95 backdrop-blur-md shadow-xl px-3 py-2.5 space-y-1.5 animate-fade-rise">
+          <div className="flex items-center justify-between text-[11px] font-medium text-[var(--accent-ink)] px-0.5">
+            <span className="inline-flex items-center gap-1.5">
+              <Clock className="h-3 w-3" strokeWidth={1.8} />
+              {queuedItems.length} queued — sends automatically when AI finishes
+            </span>
+          </div>
+          <div className="space-y-1 max-h-36 overflow-y-auto">
+            {queuedItems.map((q, idx) => (
+              <div
+                key={q.id}
+                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)]/85 px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-mono text-[10px] text-[var(--text-muted)] shrink-0">
+                    #{idx + 1}
+                  </span>
+                  <span className="truncate">
+                    {q.text || `${q.files.length} attached file(s)`}
+                  </span>
+                </div>
+                {onRemoveQueued && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveQueued(q.id)}
+                    className="text-[var(--text-muted)] hover:text-rose-500 shrink-0 cursor-pointer"
+                    aria-label="Remove queued message"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="citemate-composer-shell rounded-2xl focus-within:border-[#1A8BFF]/70 focus-within:ring-2 focus-within:ring-[#1A8BFF]/20 transition-all">
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          accept=".pdf,.docx,.txt,.md,.csv,.json"
+          className="hidden"
+          onChange={(e) => handleAttach(e.target.files)}
+        />
+
+        {/* Quoted passages / command chips anchored directly inside the input field */}
+        {quotes.length > 0 && (
+          <div className={cn("flex flex-col gap-1.5", compact ? "px-3 pt-2.5" : "px-4 pt-3.5")}>
+            {quotes.map((q) => (
+              <div
+                key={q.id}
+                className="flex items-start gap-2 rounded-xl border border-[#1A8BFF]/25 bg-[var(--accent-soft)] px-3 py-2 text-xs"
+              >
+                <span className="w-0.5 self-stretch rounded-full bg-[#1A8BFF] shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium text-[var(--accent-ink)] text-[11px] flex items-center gap-1.5">
+                    <span>{q.label}</span>
+                    {q.meta && <span className="font-mono text-[10px] opacity-80">· {q.meta}</span>}
+                  </p>
+                  <p className="text-[var(--text-primary)] line-clamp-2 leading-snug mt-0.5">
+                    {q.text}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQuotes((prev) => prev.filter((x) => x.id !== q.id))}
+                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 mt-0.5"
+                  aria-label="Remove quote"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className={cn(compact ? "px-4 pt-2.5 pb-1" : "px-5 pt-3.5 pb-2")}>
+          <textarea
+            ref={textareaRef}
+            autoFocus={autoFocus}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              if (error) setError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                handleSend();
+              }
+            }}
+            rows={compact ? 2 : 4}
+            placeholder={
+              isBusy
+                ? "AI is working — type your next message to queue it..."
+                : placeholder
+            }
+            className={cn(
+              "w-full bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none leading-relaxed",
+              compact ? "text-sm" : "text-[15px] sm:text-base"
+            )}
+          />
+        </div>
+
+        {/* Attached full files pills */}
+        {files.length > 0 && (
+          <div className="mx-3 mb-2 flex flex-wrap gap-1.5">
+            {files.map((f, idx) => (
+              <span
+                key={`${f.name}-${idx}`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs"
+              >
+                <FileText className="h-3.5 w-3.5 text-[#5279F5] shrink-0" strokeWidth={1.5} />
+                <span className="max-w-[180px] truncate font-medium">{f.name}</span>
+                <span className="font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
+                  {(f.charCount / 1000).toFixed(1)}k
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
+                  className="text-[var(--text-muted)] hover:text-rose-600 cursor-pointer"
+                  aria-label="Remove file"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {(isListening || isTranscribing) && (
+          <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-[#1A8BFF]/25 bg-[var(--accent-soft)] px-3 py-1.5 text-xs text-[var(--accent-ink)]">
+            <span className={cn("h-2 w-2 rounded-full", isListening ? "bg-rose-500 animate-pulse" : "bg-[#1A8BFF] animate-ping")} />
+            <span>
+              {isTranscribing
+                ? "Transcribing your voice (microphone disabled)..."
+                : "Listening — tap mic again to stop & release microphone"}
+            </span>
+          </div>
+        )}
+
+        {error && (
+          <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-3 py-1.5 text-xs text-rose-700 dark:text-rose-300">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {/* Bottom bar: Vertical Three-Dots Menu FIRST + Attach + Full-width Project pill | Mic + Stop (when busy) + Icon-only Send (NO glow) */}
+        <div className="px-3 pb-3 pt-1.5 flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setOpenMenu((m) => (m ? null : "hub"))}
+              title="Research options & tools"
+              aria-label="Open options menu"
+              className={cn(
+                "relative inline-flex items-center justify-center h-8 w-8 rounded-full border transition-colors cursor-pointer shrink-0",
+                openMenu
+                  ? "border-[#1A8BFF] bg-[var(--accent-soft)] text-[#1A8BFF]"
+                  : "border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
+              )}
+            >
+              <MoreVertical className="h-4 w-4" strokeWidth={1.9} />
+              {(config.dateMode !== "any" ||
+                config.databaseMode === "specific" ||
+                config.accessFilter !== "both") && (
+                <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#1A8BFF]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={readingFiles}
+              onClick={() => fileRef.current?.click()}
+              title="Attach full PDF, DOCX, TXT, MD, CSV, or JSON files"
+              className="inline-flex items-center justify-center h-8 w-8 rounded-full border border-[var(--border-strong)] bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer disabled:opacity-50 transition-colors shrink-0"
+              aria-label="Attach files"
+            >
+              {readingFiles ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Paperclip className="h-3.5 w-3.5" strokeWidth={1.7} />
+              )}
+            </button>
+
+            {onSelectProject && (
+              <button
+                type="button"
+                onClick={() => setOpenMenu((m) => (m === "project" ? null : "project"))}
+                title={`Project: ${activeProjectName}`}
+                className={cn(
+                  "inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0",
+                  openMenu === "project"
+                    ? "border-[#1A8BFF] bg-[var(--accent-soft)] text-[#1A8BFF]"
+                    : "border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
+                )}
+              >
+                <FolderKanban className="h-3 w-3 shrink-0" strokeWidth={1.7} />
+                <span className="whitespace-nowrap">{activeProjectName}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleVoiceInput}
+              title={isListening ? "Stop voice input" : "Speak to transcribe into text"}
+              aria-label={isListening ? "Stop recording" : "Voice input"}
+              className={cn(
+                "relative inline-flex items-center justify-center h-8 w-8 rounded-full border transition-colors cursor-pointer",
+                isListening
+                  ? "border-rose-500 bg-rose-500/15 text-rose-500 animate-pulse"
+                  : "border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
+              )}
+            >
+              {isListening ? <MicOff className="h-3.5 w-3.5" strokeWidth={1.9} /> : <Mic className="h-3.5 w-3.5" strokeWidth={1.7} />}
+            </button>
+
+            {isBusy && onStop && !hasContentToSend ? (
+              <button
+                type="button"
+                onClick={onStop}
+                title="Stop AI"
+                aria-label="Stop AI"
+                className="inline-flex items-center justify-center h-8 w-8 rounded-full bg-zinc-500/20 text-zinc-600 dark:bg-zinc-600/35 dark:text-zinc-200 hover:bg-zinc-500/30 dark:hover:bg-zinc-500/45 border border-zinc-400/30 dark:border-zinc-500/40 transition-colors cursor-pointer"
+              >
+                <Square className="h-3 w-3 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={readingFiles || !hasContentToSend}
+                onClick={handleSend}
+                title={isBusy ? "Queue message" : submitLabel}
+                aria-label={isBusy ? "Queue message" : submitLabel}
+                className="inline-flex items-center justify-center h-8 w-8 rounded-full bg-[#101827] text-white hover:bg-[#182438] dark:bg-[#1A8BFF] dark:hover:bg-[#0D79F2] disabled:opacity-35 cursor-pointer transition-colors"
+              >
+                <ArrowUp className="h-4 w-4" strokeWidth={2.2} />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Three-Dots Popover Hub & Sub-menus */}
+      {openMenu && (
+        <div
+          className={cn(
+            "absolute left-0 z-[90] w-full sm:w-[340px] rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl p-3 animate-fade-rise",
+            popoverDirection === "up" ? "bottom-full mb-2" : "top-full mt-2"
+          )}
+        >
+          {openMenu !== "hub" && (
+            <button
+              type="button"
+              onClick={() => setOpenMenu("hub")}
+              className="mb-2.5 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" /> Back to options
+            </button>
+          )}
+
+          {openMenu === "hub" && (
+            <div className="space-y-0.5 text-xs">
+              {onSelectProject && (
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu("project")}
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[var(--surface-subtle)] cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                    <FolderKanban className="h-3.5 w-3.5 text-[#1A8BFF]" /> Project
+                  </span>
+                  <span className="flex items-center gap-1 text-[var(--text-muted)] max-w-[160px]">
+                    <span className="truncate">{activeProjectName}</span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setOpenMenu("intention")}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[var(--surface-subtle)] cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <Target className="h-3.5 w-3.5 text-[#1A8BFF]" /> Research goal
+                </span>
+                <span className="flex items-center gap-1 text-[var(--text-muted)]">
+                  <span>{activeIntention.short}</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOpenMenu("dates")}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[var(--surface-subtle)] cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <Calendar className="h-3.5 w-3.5 text-[var(--text-muted)]" /> Publication dates
+                </span>
+                <span className="flex items-center gap-1 text-[var(--text-muted)]">
+                  <span>{dateLabel}</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOpenMenu("databases")}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[var(--surface-subtle)] cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <Database className="h-3.5 w-3.5 text-[var(--text-muted)]" /> Databases
+                </span>
+                <span className="flex items-center gap-1 text-[var(--text-muted)]">
+                  <span>{dbLabel}</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOpenMenu("access")}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[var(--surface-subtle)] cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <Lock className="h-3.5 w-3.5 text-[var(--text-muted)]" /> Paper access
+                </span>
+                <span className="flex items-center gap-1 text-[var(--text-muted)]">
+                  <span>{accessLabel}</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOpenMenu("outputs")}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[var(--surface-subtle)] cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--text-muted)]" /> Outputs
+                </span>
+                <span className="flex items-center gap-1 text-[var(--text-muted)]">
+                  <span>{config.outputPreferences.length} selected</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+
+              {(onToggleMemory || onOpenGeminiModal) && (
+                <div className="my-1.5 h-px bg-[var(--border)]" />
+              )}
+
+              {onToggleMemory && (
+                <button
+                  type="button"
+                  onClick={onToggleMemory}
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[var(--surface-subtle)] cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                    <Brain className="h-3.5 w-3.5 text-[var(--text-muted)]" /> Project memory
+                  </span>
+                  <span
+                    className={cn(
+                      "font-mono text-[10px] px-1.5 py-0.5 rounded",
+                      memoryEnabled
+                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                        : "bg-[var(--surface-subtle)] text-[var(--text-muted)]"
+                    )}
+                  >
+                    {memoryEnabled ? "On" : "Off"}
+                  </span>
+                </button>
+              )}
+
+              {onOpenGeminiModal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onOpenGeminiModal();
+                  }}
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[var(--surface-subtle)] cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                    {hasGeminiKey ? (
+                      <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <KeyRound className="h-3.5 w-3.5 text-amber-500" />
+                    )}
+                    API key
+                  </span>
+                  <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                    {hasGeminiKey ? "Connected" : "Add key"}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {openMenu === "project" && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between px-1">
+                <p className="text-xs font-medium text-[var(--text-secondary)]">Project context</p>
+                <Link
+                  href="/projects/new"
+                  className="inline-flex items-center gap-1 text-xs text-[var(--accent-ink)] hover:underline"
+                >
+                  <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.6} />
+                  New project
+                </Link>
+              </div>
+              <div className="space-y-1 max-h-56 overflow-y-auto">
+                {(projects || []).length === 0 ? (
+                  <p className="text-xs text-[var(--text-muted)] px-2 py-2">
+                    Default <strong>General</strong> project will be ready automatically.
+                  </p>
+                ) : (
+                  (projects || []).map((p) => {
+                    const active = p.id === selectedProjectId;
+                    return (
+                      <div
+                        key={p.id}
+                        className={cn(
+                          "flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors",
+                          active
+                            ? "bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                            : "hover:bg-[var(--bg)] text-[var(--text-secondary)]"
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectProject?.(p.id);
+                            setOpenMenu(null);
+                          }}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <p className={cn("truncate", active && "font-medium")}>{p.name}</p>
+                          <p className="text-[10px] font-mono text-[var(--text-muted)] tabular-nums">
+                            {p.fileCount || 0} files · {((p.totalContextChars || 0) / 1000).toFixed(1)}k chars
+                          </p>
+                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Link
+                            href={`/projects/${p.id}`}
+                            onClick={() => setOpenMenu(null)}
+                            className="text-[10px] text-[var(--accent-ink)] hover:underline px-1"
+                          >
+                            Edit
+                          </Link>
+                          {active && <Check className="h-3.5 w-3.5 text-[#5279F5]" strokeWidth={2.2} />}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {openMenu === "intention" && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-[var(--text-secondary)] px-1">Search intention</p>
+              {INTENTION_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    onChangeConfig({ ...config, intention: opt.id });
+                    setOpenMenu(null);
+                  }}
+                  className={cn(
+                    "w-full text-left px-3 py-2 rounded-lg border text-xs cursor-pointer flex items-start justify-between gap-2",
+                    config.intention === opt.id
+                      ? "border-[#5279F5] bg-[var(--accent-soft)]"
+                      : "border-transparent hover:bg-[var(--bg)]"
+                  )}
+                >
+                  <div>
+                    <p className="font-medium text-[var(--text-primary)]">{opt.label}</p>
+                    <p className="text-[11px] text-[var(--text-muted)] mt-0.5">{opt.desc}</p>
+                  </div>
+                  {config.intention === opt.id && <Check className="h-3.5 w-3.5 text-[#5279F5] shrink-0 mt-0.5" />}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {openMenu === "dates" && (
+            <div className="space-y-3">
+              <p className="text-xs font-medium text-[var(--text-secondary)]">Publication date</p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { id: "any" as const, label: "Any date" },
+                  { id: "recent" as const, label: `Since ${new Date().getFullYear() - 3}` },
+                  { id: "custom" as const, label: "Custom" },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChangeConfig({ ...config, dateMode: opt.id })}
+                    className={cn(
+                      "h-9 rounded-lg border text-xs font-medium cursor-pointer",
+                      config.dateMode === opt.id
+                        ? "border-[#5279F5] bg-[var(--accent-soft)]"
+                        : "border-[var(--border)] bg-[var(--bg)]"
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              {config.dateMode === "custom" && (
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="date"
+                    value={config.dateFrom || ""}
+                    onChange={(e) => onChangeConfig({ ...config, dateFrom: e.target.value || null })}
+                    className="h-9 px-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] text-xs font-mono"
+                  />
+                  <input
+                    type="date"
+                    value={config.dateTo || ""}
+                    onChange={(e) => onChangeConfig({ ...config, dateTo: e.target.value || null })}
+                    className="h-9 px-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] text-xs font-mono"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {openMenu === "databases" && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[var(--text-secondary)]">Academic &amp; statistical sources</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeConfig({
+                      ...config,
+                      databaseMode: "all",
+                      selectedDatabases: DATABASE_OPTIONS.map((x) => x.id),
+                    })
+                  }
+                  className="text-[var(--accent-ink)] hover:underline cursor-pointer"
+                >
+                  Select all
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {DATABASE_OPTIONS.map((db) => {
+                  const active =
+                    config.databaseMode === "all" || config.selectedDatabases.includes(db.id);
+                  return (
+                    <button
+                      key={db.id}
+                      type="button"
+                      onClick={() => {
+                        if (config.databaseMode === "all") {
+                          onChangeConfig({
+                            ...config,
+                            databaseMode: "specific",
+                            selectedDatabases: DATABASE_OPTIONS.map((x) => x.id).filter(
+                              (id) => id !== db.id
+                            ),
+                          });
+                        } else {
+                          onChangeConfig({
+                            ...config,
+                            selectedDatabases: toggleArr(config.selectedDatabases, db.id),
+                          });
+                        }
+                      }}
+                      className={cn(
+                        "w-full text-left flex items-center justify-between px-3 py-2 rounded-lg border text-xs cursor-pointer",
+                        active
+                          ? "border-[#5279F5]/60 bg-[var(--accent-soft)]"
+                          : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]"
+                      )}
+                    >
+                      <span>{db.name}</span>
+                      {active && <Check className="h-3.5 w-3.5 text-[#5279F5]" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {openMenu === "access" && (
+            <div className="space-y-3 text-xs">
+              <p className="font-medium text-[var(--text-secondary)]">Paper accessibility</p>
+              {[
+                { id: "open_only" as const, label: "Free open-access PDFs only" },
+                { id: "paid_ok" as const, label: "Paid papers acceptable" },
+                { id: "both" as const, label: "Both free and paid papers" },
+              ].map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => onChangeConfig({ ...config, accessFilter: o.id })}
+                  className={cn(
+                    "w-full text-left flex items-center justify-between px-3 py-2 rounded-lg border cursor-pointer",
+                    config.accessFilter === o.id
+                      ? "border-[#5279F5] bg-[var(--accent-soft)] font-medium"
+                      : "border-[var(--border)] bg-[var(--bg)]"
+                  )}
+                >
+                  <span>{o.label}</span>
+                  {config.accessFilter === o.id && <Check className="h-3.5 w-3.5 text-[#5279F5]" />}
+                </button>
+              ))}
+              <div className="pt-2 border-t border-[var(--border)] grid grid-cols-3 gap-1.5">
+                {[
+                  { id: "yes" as const, label: "Inst. yes" },
+                  { id: "no" as const, label: "Inst. no" },
+                  { id: "no_preference" as const, label: "No pref." },
+                ].map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => onChangeConfig({ ...config, institutionalAccess: o.id })}
+                    className={cn(
+                      "h-8 rounded-lg border cursor-pointer",
+                      config.institutionalAccess === o.id
+                        ? "border-[#5279F5] bg-[var(--accent-soft)] font-medium"
+                        : "border-[var(--border)] bg-[var(--bg)]"
+                    )}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {openMenu === "outputs" && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-[var(--text-secondary)]">Outputs</p>
+              {OUTPUT_OPTIONS.map((o) => {
+                const active = config.outputPreferences.includes(o.id);
+                return (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeConfig({
+                        ...config,
+                        outputPreferences: toggleArr(config.outputPreferences, o.id),
+                      })
+                    }
+                    className={cn(
+                      "w-full text-left flex items-center gap-2 px-3 py-2 rounded-lg border text-xs cursor-pointer",
+                      active
+                        ? "border-[#5279F5]/60 bg-[var(--accent-soft)]"
+                        : "border-[var(--border)] bg-[var(--bg)]"
+                    )}
+                  >
+                    <Check
+                      className={cn(
+                        "h-3.5 w-3.5",
+                        active ? "text-[#5279F5] opacity-100" : "opacity-20"
+                      )}
+                    />
+                    <span>{o.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

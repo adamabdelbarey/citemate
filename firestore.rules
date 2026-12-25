@@ -1,0 +1,503 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (CiteMATE)
+// ===============================================================
+//
+// Strictly per-user isolated research platform backed by Firebase Auth
+// and Cloud Firestore, plus opt-in authenticated collaborative Remote Chats.
+//
+// Collections:
+//   - /users/{userId}
+//       displayName (string), email (string), photoURL (string|null),
+//       institution (string|null), hasInstitutionalAccess (bool),
+//       defaultCitationStyle (apa7|ieee|mla|chicago|harvard),
+//       preferredTheme (light|dark|system), memoryEnabled (bool, optional),
+//       hasGeminiKey (bool), geminiKeyHint (string|null),
+//       geminiOnboardingDone (bool), createdAt (timestamp), updatedAt (timestamp)
+//   - /users/{userId}/secrets/api
+//       geminiApiKey (string), keyHint (string), updatedAt (timestamp)
+//   - /users/{userId}/projects/{projectId}
+//       name (string), description (string), contextText (string),
+//       isDefault (bool, optional), memoryEnabled (bool, optional),
+//       memoryCount (int, optional), fileCount (int), sessionCount (int),
+//       totalContextChars (int), createdAt (timestamp), updatedAt (timestamp)
+//   - /users/{userId}/projects/{projectId}/files/{fileId}
+//       name (string), mimeType (string), sizeBytes (int),
+//       pageCount (int|null), charCount (int), chunkCount (int),
+//       createdAt (timestamp)
+//   - /users/{userId}/projects/{projectId}/files/{fileId}/chunks/{chunkId}
+//       index (int), text (string)
+//   - /users/{userId}/projects/{projectId}/memory/{memoryId}
+//       fact (string), sourceSessionId (string|null), category (string|null),
+//       createdAt (timestamp)
+//   - /users/{userId}/projects/{projectId}/sessions/{sessionId}
+//       title (string), projectId (string == path), projectName (string),
+//       shareId (string|null, optional), memoryEnabled (bool, optional),
+//       intention, dateMode, dateFrom, dateTo, databaseMode,
+//       selectedDatabases, accessFilter, institutionalAccess,
+//       outputPreferences, status, messageCount, createdAt, updatedAt
+//   - /users/{userId}/projects/{projectId}/sessions/{sessionId}/messages/{messageId}
+//       role (user|assistant), content (string), senderUid (string|null),
+//       senderName (string|null), senderPhoto (string|null),
+//       isConversationalOnly (bool), attachedFiles, thinkingSteps,
+//       providerStatuses, summaryNote, filteredOutCount, pdfsScannedCount,
+//       papers, createdAt (timestamp)
+//   - /remoteChats/{shareId}
+//       ownerUid, ownerName, title, projectName, projectContextSummary,
+//       intention, dateMode, dateFrom, dateTo, databaseMode,
+//       selectedDatabases, accessFilter, institutionalAccess,
+//       outputPreferences, allowContinue (bool), status, messageCount,
+//       createdAt, updatedAt
+//   - /remoteChats/{shareId}/messages/{messageId}
+//       Same message schema as session messages.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidNullableStringField(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() > 2 &&
+             email.size() <= 320 &&
+             email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    }
+
+    function isValidNullableUrlField(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] == '' ||
+             (data[field] is string &&
+              data[field].size() <= 2048 &&
+              (data[field].matches("^https://.*") || data[field].matches("^http://.*")));
+    }
+
+    function isValidNullableDateField(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] == '' ||
+             (data[field] is string &&
+              data[field].size() <= 64);
+    }
+
+    function isIntInRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isValidNullableIntRange(data, field, minVal, maxVal) {
+      return !(field in data) ||
+             data[field] == null ||
+             isIntInRange(data[field], minVal, maxVal);
+    }
+
+    function isValidOptionalIntRange(data, field, minVal, maxVal) {
+      return !(field in data) ||
+             isIntInRange(data[field], minVal, maxVal);
+    }
+
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) ||
+             (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function isValidOptionalMap(data, field, maxSize) {
+      return !(field in data) ||
+             (data[field] is map && data[field].size() <= maxSize);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields([
+               'displayName', 'email', 'photoURL', 'institution',
+               'hasInstitutionalAccess', 'defaultCitationStyle',
+               'preferredTheme', 'memoryEnabled', 'geminiOnboardingDone',
+               'geminiKeyHint', 'hasGeminiKey', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'displayName', 'email', 'hasInstitutionalAccess',
+               'defaultCitationStyle', 'preferredTheme',
+               'geminiOnboardingDone', 'hasGeminiKey',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.displayName, 0, 200) &&
+             (data.email == '' || isValidEmail(data.email)) &&
+             isValidNullableUrlField(data, 'photoURL') &&
+             isValidNullableStringField(data, 'institution', 0, 300) &&
+             data.hasInstitutionalAccess is bool &&
+             data.defaultCitationStyle in ['apa7', 'ieee', 'mla', 'chicago', 'harvard'] &&
+             data.preferredTheme in ['light', 'dark', 'system'] &&
+             isValidOptionalBool(data, 'memoryEnabled') &&
+             data.geminiOnboardingDone is bool &&
+             isValidNullableStringField(data, 'geminiKeyHint', 0, 64) &&
+             data.hasGeminiKey is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidApiSecret(data) {
+      return hasOnlyAllowedFields(['geminiApiKey', 'keyHint', 'updatedAt']) &&
+             hasRequiredFields(['geminiApiKey', 'keyHint', 'updatedAt']) &&
+             isValidString(data.geminiApiKey, 1, 300) &&
+             isValidString(data.keyHint, 0, 64) &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return hasOnlyAllowedFields([
+               'name', 'description', 'contextText',
+               'isDefault', 'memoryEnabled', 'memoryCount',
+               'fileCount', 'sessionCount', 'totalContextChars',
+               'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'name', 'description', 'contextText',
+               'fileCount', 'sessionCount', 'totalContextChars',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.name, 1, 200) &&
+             isValidString(data.description, 0, 3000) &&
+             isValidString(data.contextText, 0, 200000) &&
+             isValidOptionalBool(data, 'isDefault') &&
+             isValidOptionalBool(data, 'memoryEnabled') &&
+             isValidOptionalIntRange(data, 'memoryCount', 0, 10000) &&
+             isIntInRange(data.fileCount, 0, 10000) &&
+             isIntInRange(data.sessionCount, 0, 100000) &&
+             isIntInRange(data.totalContextChars, 0, 100000000) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidProjectFile(data) {
+      return hasOnlyAllowedFields([
+               'name', 'mimeType', 'sizeBytes', 'pageCount',
+               'charCount', 'chunkCount', 'createdAt'
+             ]) &&
+             hasRequiredFields([
+               'name', 'mimeType', 'sizeBytes',
+               'charCount', 'chunkCount', 'createdAt'
+             ]) &&
+             isValidString(data.name, 1, 300) &&
+             isValidString(data.mimeType, 1, 150) &&
+             isIntInRange(data.sizeBytes, 0, 1073741824) &&
+             isValidNullableIntRange(data, 'pageCount', 0, 50000) &&
+             isIntInRange(data.charCount, 0, 50000000) &&
+             isIntInRange(data.chunkCount, 0, 100000) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidFileChunk(data) {
+      return hasOnlyAllowedFields(['index', 'text']) &&
+             hasRequiredFields(['index', 'text']) &&
+             isIntInRange(data.index, 0, 100000) &&
+             isValidString(data.text, 0, 500000);
+    }
+
+    function isValidMemoryItem(data) {
+      return hasOnlyAllowedFields(['fact', 'sourceSessionId', 'category', 'createdAt']) &&
+             hasRequiredFields(['fact', 'createdAt']) &&
+             isValidString(data.fact, 1, 2000) &&
+             isValidNullableStringField(data, 'sourceSessionId', 0, 128) &&
+             isValidNullableStringField(data, 'category', 0, 64) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidSession(data, projectId) {
+      return hasOnlyAllowedFields([
+               'title', 'projectId', 'projectName', 'shareId', 'memoryEnabled',
+               'intention', 'dateMode', 'dateFrom', 'dateTo', 'databaseMode',
+               'selectedDatabases', 'accessFilter', 'institutionalAccess',
+               'outputPreferences', 'status', 'messageCount',
+               'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'title', 'projectId', 'projectName', 'intention',
+               'dateMode', 'databaseMode', 'selectedDatabases',
+               'accessFilter', 'institutionalAccess', 'outputPreferences',
+               'status', 'messageCount', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.title, 1, 300) &&
+             data.projectId is string && data.projectId == projectId &&
+             isValidString(data.projectName, 0, 200) &&
+             isValidNullableStringField(data, 'shareId', 0, 128) &&
+             isValidOptionalBool(data, 'memoryEnabled') &&
+             data.intention in ['support', 'verify', 'topic', 'question'] &&
+             data.dateMode in ['any', 'recent', 'custom'] &&
+             isValidNullableDateField(data, 'dateFrom') &&
+             isValidNullableDateField(data, 'dateTo') &&
+             data.databaseMode in ['all', 'specific'] &&
+             data.selectedDatabases is list && data.selectedDatabases.size() <= 20 &&
+             data.accessFilter in ['open_only', 'paid_ok', 'both'] &&
+             data.institutionalAccess in ['yes', 'no', 'no_preference'] &&
+             data.outputPreferences is list && data.outputPreferences.size() <= 20 &&
+             data.status in ['idle', 'running', 'completed', 'failed'] &&
+             isIntInRange(data.messageCount, 0, 100000) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return hasOnlyAllowedFields([
+               'role', 'content', 'senderUid', 'senderName', 'senderPhoto',
+               'isConversationalOnly', 'attachedFiles', 'thinkingSteps',
+               'providerStatuses', 'summaryNote', 'filteredOutCount',
+               'pdfsScannedCount', 'papers', 'charts', 'images', 'createdAt'
+             ]) &&
+             hasRequiredFields(['role', 'content', 'createdAt']) &&
+             data.role in ['user', 'assistant'] &&
+             isValidString(data.content, 0, 100000) &&
+             isValidNullableStringField(data, 'senderUid', 0, 128) &&
+             isValidNullableStringField(data, 'senderName', 0, 200) &&
+             isValidNullableUrlField(data, 'senderPhoto') &&
+             isValidOptionalBool(data, 'isConversationalOnly') &&
+             isValidOptionalList(data, 'attachedFiles', 50) &&
+             isValidOptionalList(data, 'thinkingSteps', 200) &&
+             isValidOptionalMap(data, 'providerStatuses', 30) &&
+             isValidNullableStringField(data, 'summaryNote', 0, 5000) &&
+             isValidOptionalIntRange(data, 'filteredOutCount', 0, 100000) &&
+             isValidOptionalIntRange(data, 'pdfsScannedCount', 0, 100000) &&
+             isValidOptionalList(data, 'papers', 100) &&
+             isValidOptionalList(data, 'charts', 20) &&
+             isValidOptionalList(data, 'images', 24) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidRemoteChat(data) {
+      return hasOnlyAllowedFields([
+               'ownerUid', 'ownerName', 'title', 'projectName',
+               'projectContextSummary', 'intention', 'dateMode',
+               'dateFrom', 'dateTo', 'databaseMode', 'selectedDatabases',
+               'accessFilter', 'institutionalAccess', 'outputPreferences',
+               'allowContinue', 'status', 'messageCount',
+               'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'ownerUid', 'ownerName', 'title', 'projectName',
+               'projectContextSummary', 'intention', 'dateMode',
+               'databaseMode', 'selectedDatabases', 'accessFilter',
+               'institutionalAccess', 'outputPreferences', 'allowContinue',
+               'status', 'messageCount', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.ownerUid, 1, 128) &&
+             isValidString(data.ownerName, 0, 200) &&
+             isValidString(data.title, 1, 300) &&
+             isValidString(data.projectName, 0, 200) &&
+             isValidString(data.projectContextSummary, 0, 100000) &&
+             data.intention in ['support', 'verify', 'topic', 'question'] &&
+             data.dateMode in ['any', 'recent', 'custom'] &&
+             isValidNullableDateField(data, 'dateFrom') &&
+             isValidNullableDateField(data, 'dateTo') &&
+             data.databaseMode in ['all', 'specific'] &&
+             data.selectedDatabases is list && data.selectedDatabases.size() <= 20 &&
+             data.accessFilter in ['open_only', 'paid_ok', 'both'] &&
+             data.institutionalAccess in ['yes', 'no', 'no_preference'] &&
+             data.outputPreferences is list && data.outputPreferences.size() <= 20 &&
+             data.allowContinue is bool &&
+             data.status in ['idle', 'running', 'completed', 'failed'] &&
+             isIntInRange(data.messageCount, 0, 100000) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) &&
+                       isValidUser(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['createdAt']);
+      allow delete: if false;
+
+      match /secrets/{secretId} {
+        allow get: if isOwner(userId) && secretId == 'api';
+        allow list: if false;
+        allow create: if isOwner(userId) && secretId == 'api' && isValidApiSecret(request.resource.data);
+        allow update: if isOwner(userId) && secretId == 'api' && isValidApiSecret(request.resource.data);
+        allow delete: if isOwner(userId) && secretId == 'api';
+      }
+
+      match /projects/{projectId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidProject(request.resource.data);
+        allow update: if isOwner(userId) &&
+                         isValidProject(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isOwner(userId);
+
+        match /files/{fileId} {
+          allow read: if isOwner(userId);
+          allow create: if isOwner(userId) && isValidProjectFile(request.resource.data);
+          allow update: if isOwner(userId) &&
+                           isValidProjectFile(request.resource.data) &&
+                           areImmutableFieldsUnchanged(['createdAt']);
+          allow delete: if isOwner(userId);
+
+          match /chunks/{chunkId} {
+            allow read: if isOwner(userId);
+            allow create: if isOwner(userId) && isValidFileChunk(request.resource.data);
+            allow update: if isOwner(userId) && isValidFileChunk(request.resource.data);
+            allow delete: if isOwner(userId);
+          }
+        }
+
+        match /memory/{memoryId} {
+          allow read: if isOwner(userId);
+          allow create: if isOwner(userId) && isValidMemoryItem(request.resource.data);
+          allow update: if isOwner(userId) &&
+                           isValidMemoryItem(request.resource.data) &&
+                           areImmutableFieldsUnchanged(['createdAt']);
+          allow delete: if isOwner(userId);
+        }
+
+        // Unified canonical papers library (shared by Reader, Quality Inspector, Claims, Comparison)
+        match /papers/{paperId} {
+          allow read, delete: if isOwner(userId);
+          allow create, update: if isOwner(userId) &&
+                                   request.resource.data.title is string &&
+                                   request.resource.data.title.size() <= 1000;
+
+          match /pages/{pageNum} {
+            allow read, delete: if isOwner(userId);
+            allow create, update: if isOwner(userId) &&
+                                     request.resource.data.pageNumber is int &&
+                                     request.resource.data.text is string &&
+                                     request.resource.data.text.size() <= 200000;
+          }
+
+          match /annotations/{annotId} {
+            allow read, delete: if isOwner(userId);
+            allow create, update: if isOwner(userId) &&
+                                     request.resource.data.type in ['highlight', 'bookmark', 'note'] &&
+                                     request.resource.data.pageNumber is int;
+          }
+
+          match /quality/{analysisId} {
+            allow read, delete: if isOwner(userId);
+            allow create, update: if isOwner(userId) &&
+                                     request.resource.data.dimensions is list;
+          }
+        }
+
+        // Claim-to-Evidence Mapping records
+        match /claims/{claimId} {
+          allow read, delete: if isOwner(userId);
+          allow create, update: if isOwner(userId) &&
+                                   request.resource.data.text is string &&
+                                   request.resource.data.text.size() <= 5000 &&
+                                   request.resource.data.status in [
+                                     'DIRECT_SUPPORT', 'PARTIAL_SUPPORT', 'CONTRADICTS',
+                                     'INSUFFICIENT_EVIDENCE', 'NOT_YET_VERIFIED'
+                                   ];
+        }
+
+        // Source Credibility Comparison snapshots
+        match /comparisons/{comparisonId} {
+          allow read, delete: if isOwner(userId);
+          allow create, update: if isOwner(userId) &&
+                                   request.resource.data.title is string &&
+                                   request.resource.data.paperIds is list;
+        }
+
+        match /sessions/{sessionId} {
+          allow read: if isOwner(userId);
+          allow create: if isOwner(userId) && isValidSession(request.resource.data, projectId);
+          allow update: if isOwner(userId) &&
+                           isValidSession(request.resource.data, projectId) &&
+                           areImmutableFieldsUnchanged(['projectId', 'createdAt']);
+          allow delete: if isOwner(userId);
+
+          match /messages/{messageId} {
+            allow read: if isOwner(userId);
+            allow create: if isOwner(userId) && isValidMessage(request.resource.data);
+            allow update: if isOwner(userId) &&
+                             isValidMessage(request.resource.data) &&
+                             areImmutableFieldsUnchanged(['role', 'createdAt']);
+            allow delete: if isOwner(userId);
+          }
+        }
+      }
+    }
+
+    // Remote Chat — shareable collaborative sessions (authenticated link holders)
+    match /remoteChats/{shareId} {
+      allow get: if isAuthenticated();
+      allow list: if isAuthenticated() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isAuthenticated() &&
+                       request.resource.data.ownerUid == request.auth.uid &&
+                       isValidRemoteChat(request.resource.data);
+      allow update: if isAuthenticated() &&
+                       isValidRemoteChat(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['ownerUid', 'createdAt']) &&
+                       (
+                         resource.data.ownerUid == request.auth.uid ||
+                         (
+                           resource.data.allowContinue == true &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'messageCount', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isAuthenticated() && resource.data.ownerUid == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() &&
+                         isValidMessage(request.resource.data) &&
+                         (
+                           get(/databases/$(database)/documents/remoteChats/$(shareId)).data.ownerUid == request.auth.uid ||
+                           get(/databases/$(database)/documents/remoteChats/$(shareId)).data.allowContinue == true
+                         );
+        allow update, delete: if isAuthenticated() &&
+                                 get(/databases/$(database)/documents/remoteChats/$(shareId)).data.ownerUid == request.auth.uid;
+      }
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

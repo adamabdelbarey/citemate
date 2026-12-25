@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: citemate
+      POSTGRES_PASSWORD: citemate_dev_password
+      POSTGRES_DB: citemate
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U citemate"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: ./backend
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://citemate:citemate_dev_password@postgres:5432/citemate
+      STORAGE_DIR: /app/data
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+    ports:
+      - "8000:8000"
+    volumes:
+      - citemate_storage:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+  # Optional GROBID server for enhanced scientific PDF layout extraction
+  # Enable with: docker compose --profile grobid up -d
+  grobid:
+    profiles: ["grobid"]
+    image: lfoppiano/grobid:0.8.1
+    ports:
+      - "8070:8070"
+
+volumes:
+  postgres_data:
+  citemate_storage:

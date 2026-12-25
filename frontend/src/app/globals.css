@@ -1,0 +1,539 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: var(--font-inter), "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-newsreader), "Newsreader", Georgia, Cambria, serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace;
+
+  --color-navy-950: #0b1120;
+  --color-navy-900: #101827;
+  --color-navy-800: #182438;
+  --color-navy-700: #22324c;
+  --color-accent: #5279f5;
+  --color-accent-hover: #3d64e0;
+  --color-paper: #f5f7fa;
+  --color-muted: #738096;
+}
+
+:root {
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-subtle: #eef2f6;
+  --border: rgba(16, 24, 39, 0.09);
+  --border-strong: rgba(16, 24, 39, 0.16);
+  --text-primary: #101827;
+  --text-secondary: #3b475a;
+  --text-muted: #738096;
+  --accent: #5279f5;
+  --accent-ink: #365cd6;
+  --accent-soft: rgba(82, 121, 245, 0.1);
+}
+
+.dark {
+  --bg: #090c12;
+  --surface: #111622;
+  --surface-subtle: #182032;
+  --border: rgba(148, 163, 184, 0.13);
+  --border-strong: rgba(148, 163, 184, 0.24);
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #8b9bb4;
+  --accent: #3b82f6;
+  --accent-ink: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.16);
+}
+
+html {
+  background-color: var(--bg);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--text-primary);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.passage-quote {
+  font-family: var(--font-newsreader), Georgia, serif;
+  line-height: 1.62;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(115, 128, 150, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(115, 128, 150, 0.45);
+}
+
+@keyframes fadeRise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-fade-rise {
+  animation: fadeRise 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* === Signature Atmospheric Cobalt Stage (Bolt-inspired, scholarly navy/sapphire/teal) === */
+.citemate-stage {
+  position: relative;
+  overflow: visible;
+  background-color: #eef4fc;
+  background-image:
+    radial-gradient(ellipse 72% 60% at 64% 24%, rgba(37, 99, 235, 0.24), transparent 66%),
+    radial-gradient(ellipse 60% 54% at 14% 72%, rgba(14, 148, 200, 0.18), transparent 64%),
+    radial-gradient(ellipse 52% 46% at 86% 78%, rgba(82, 121, 245, 0.16), transparent 66%),
+    radial-gradient(ellipse 80% 42% at 50% 106%, rgba(238, 244, 252, 0.92), transparent 62%);
+  border: 1px solid rgba(26, 118, 255, 0.14);
+  box-shadow: 0 24px 64px -32px rgba(20, 62, 150, 0.22);
+}
+
+.dark .citemate-stage {
+  background-color: #0b101b;
+  background-image:
+    radial-gradient(ellipse 68% 52% at 50% 0%, rgba(59, 130, 246, 0.18), transparent 64%),
+    radial-gradient(ellipse 50% 44% at 12% 82%, rgba(14, 165, 233, 0.11), transparent 62%),
+    radial-gradient(ellipse 46% 42% at 88% 82%, rgba(99, 102, 241, 0.11), transparent 64%),
+    linear-gradient(180deg, rgba(15, 23, 42, 0.35) 0%, rgba(11, 16, 27, 0.15) 55%, rgba(9, 12, 18, 0.72) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 24px 64px -24px rgba(0, 0, 0, 0.65);
+}
+
+/* Remove competing stacked background shift so the continuous ambient light blobs glide smoothly */
+.citemate-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(18, 56, 130, 0.11) 0.55px, transparent 0.55px);
+  background-size: 4px 4px;
+  opacity: 0.38;
+}
+.dark .citemate-stage::before {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 0.5px, transparent 0.5px);
+  background-size: 3.5px 3.5px;
+  opacity: 0.24;
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.55) 65%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.55) 65%, transparent 100%);
+}
+
+/* === GPU-Accelerated Continuous Ambient Light (wide visible drift, muted refined glow, never resets) === */
+@keyframes ambientLightFloat1 {
+  0%   { transform: translate3d(-34%, -18%, 0) scale(0.92); }
+  25%  { transform: translate3d(38%, -6%, 0) scale(1.16); }
+  50%  { transform: translate3d(24%, 44%, 0) scale(1.04); }
+  75%  { transform: translate3d(-28%, 30%, 0) scale(1.18); }
+  100% { transform: translate3d(-34%, -18%, 0) scale(0.92); }
+}
+@keyframes ambientLightFloat2 {
+  0%   { transform: translate3d(34%, 24%, 0) scale(1.08); }
+  25%  { transform: translate3d(-32%, 14%, 0) scale(0.94); }
+  50%  { transform: translate3d(-18%, -38%, 0) scale(1.16); }
+  75%  { transform: translate3d(30%, -22%, 0) scale(1.0); }
+  100% { transform: translate3d(34%, 24%, 0) scale(1.08); }
+}
+@keyframes ambientLightFloat3 {
+  0%   { transform: translate3d(-32%, 28%, 0) scale(0.95); }
+  33%  { transform: translate3d(34%, -28%, 0) scale(1.22); }
+  66%  { transform: translate3d(12%, 34%, 0) scale(1.02); }
+  100% { transform: translate3d(-32%, 28%, 0) scale(0.95); }
+}
+
+.citemate-ambient-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(52px);
+  will-change: transform, opacity;
+  /* Transition ONLY opacity — never animation-duration — so motion never snaps or force-stops! */
+  transition: opacity 1.1s ease-out;
+}
+
+.citemate-ambient-blob-1 {
+  width: 56%;
+  height: 56%;
+  top: -8%;
+  left: 18%;
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.34), rgba(59, 130, 246, 0.14) 54%, transparent 74%);
+  opacity: 0.76;
+  animation: ambientLightFloat1 11s ease-in-out infinite;
+}
+.citemate-ambient-blob-2 {
+  width: 52%;
+  height: 52%;
+  bottom: -10%;
+  right: 16%;
+  background: radial-gradient(circle, rgba(14, 148, 200, 0.28), rgba(56, 189, 248, 0.11) 56%, transparent 75%);
+  opacity: 0.72;
+  animation: ambientLightFloat2 13s ease-in-out infinite;
+}
+.citemate-ambient-blob-3 {
+  width: 46%;
+  height: 46%;
+  top: 24%;
+  left: 26%;
+  background: radial-gradient(circle, rgba(82, 121, 245, 0.24), transparent 72%);
+  opacity: 0.64;
+  animation: ambientLightFloat3 15s ease-in-out infinite;
+}
+
+/* Dark mode: subtle moody blue sweep, zero harsh brightness */
+.dark .citemate-ambient-blob-1 {
+  background: radial-gradient(circle, rgba(30, 88, 210, 0.26), rgba(10, 42, 148, 0.1) 54%, transparent 74%);
+  opacity: 0.74;
+}
+.dark .citemate-ambient-blob-2 {
+  background: radial-gradient(circle, rgba(14, 126, 178, 0.22), rgba(8, 66, 124, 0.08) 56%, transparent 75%);
+  opacity: 0.68;
+}
+.dark .citemate-ambient-blob-3 {
+  background: radial-gradient(circle, rgba(64, 98, 205, 0.18), transparent 72%);
+  opacity: 0.58;
+}
+
+/* While AI works: gentle opacity breath ONLY — animation keeps gliding seamlessly after reply! */
+.citemate-ambient-active {
+  opacity: 0.94;
+}
+.dark .citemate-ambient-active {
+  opacity: 0.88;
+}
+
+/* === Smooth word-group AI reply fade reveal === */
+@keyframes cmCharFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.cm-char-fade,
+.cm-word-fade {
+  display: inline;
+  opacity: 0;
+  will-change: opacity;
+  animation: cmCharFadeIn 0.22s ease-out forwards;
+}
+
+/* === Staggered New Chat entrance animation === */
+@keyframes cmStageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.cm-enter {
+  opacity: 0;
+  animation: cmStageEnter 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Brain icon reflection is now applied directly to the SVG strokes inside ThinkingTrace (no container box sheen). */
+
+.citemate-steady-dots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(18, 56, 130, 0.14) 0.5px, transparent 0.5px);
+  background-size: 4px 4px;
+  opacity: 0.35;
+}
+.dark .citemate-steady-dots {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 0.45px, transparent 0.45px);
+  background-size: 3.5px 3.5px;
+  opacity: 0.22;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .citemate-ambient-blob {
+    animation: none !important;
+  }
+}
+
+.citemate-composer-shell {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(16, 24, 39, 0.12);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow:
+    0 18px 50px -22px rgba(16, 24, 39, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.dark .citemate-composer-shell {
+  background: rgba(17, 22, 34, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow:
+    0 24px 60px -18px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.citemate-tile {
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(16, 24, 39, 0.09);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+.citemate-tile:hover {
+  transform: translateY(-2px);
+  border-color: rgba(26, 139, 255, 0.45);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 12px 28px -14px rgba(16, 24, 39, 0.2);
+}
+.dark .citemate-tile {
+  background: rgba(17, 22, 34, 0.84);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.dark .citemate-tile:hover {
+  background: rgba(24, 32, 50, 0.96);
+  border-color: rgba(96, 165, 250, 0.55);
+  box-shadow: 0 14px 32px -12px rgba(29, 78, 216, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.citemate-quick-pill {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(16, 24, 39, 0.11);
+  transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+}
+.citemate-quick-pill:hover {
+  background: #ffffff;
+  border-color: rgba(26, 139, 255, 0.45);
+}
+.dark .citemate-quick-pill {
+  background: rgba(17, 22, 34, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+.dark .citemate-quick-pill:hover {
+  background: rgba(24, 32, 50, 0.95);
+  border-color: rgba(96, 165, 250, 0.45);
+}
+
+/* === AI Live Reasoning Animations === */
+@keyframes shimmerText {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+.ai-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--text-secondary) 0%,
+    #5279f5 45%,
+    #93b0ff 55%,
+    var(--text-secondary) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmerText 2.2s linear infinite;
+}
+
+@keyframes orbPulse {
+  0%, 100% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(82, 121, 245, 0.45);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 8px rgba(82, 121, 245, 0);
+  }
+}
+.ai-orb {
+  animation: orbPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes orbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+.ai-orbit {
+  animation: orbitSpin 2.4s linear infinite;
+}
+
+@keyframes scanSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+.ai-scan-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 35%;
+  background: linear-gradient(90deg, transparent, rgba(82, 121, 245, 0.85), transparent);
+  animation: scanSweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes stepSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.animate-step-in {
+  animation: stepSlideIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes strikeGrow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.ai-strike {
+  position: relative;
+  display: inline-block;
+}
+.ai-strike::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 52%;
+  height: 1.5px;
+  background: currentColor;
+  opacity: 0.55;
+  transform-origin: left center;
+  animation: strikeGrow 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes typingBounce {
+  0%, 80%, 100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  40% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+.ai-dot-1 { animation: typingBounce 1.2s infinite ease-in-out; }
+.ai-dot-2 { animation: typingBounce 1.2s infinite ease-in-out 0.16s; }
+.ai-dot-3 { animation: typingBounce 1.2s infinite ease-in-out 0.32s; }
+
+/* === Composer Descent Transition (fires when starting AI thinking flow) === */
+@keyframes composerDescend {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0.96;
+    transform: translateY(28vh) scale(0.97);
+  }
+}
+.citemate-composer-descend {
+  animation: composerDescend 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes dockSettleIn {
+  from {
+    opacity: 0.65;
+    transform: translateY(-28px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.citemate-dock-settle {
+  animation: dockSettleIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* === Real Selectable PDF.js TextLayer === */
+.citemate-pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.citemate-pdf-text-layer span,
+.citemate-pdf-text-layer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.citemate-pdf-text-layer span::selection,
+.citemate-pdf-text-layer ::selection {
+  background: rgba(26, 139, 255, 0.34);
+  color: transparent;
+}
+/* Real text-anchored marker highlights living directly on the PDF.js TextLayer spans */
+.citemate-pdf-text-layer span.citemate-hl-span {
+  background-color: color-mix(in srgb, var(--cm-hl-color, #1a8bff) 32%, transparent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cm-hl-color, #1a8bff) 18%, transparent);
+  mix-blend-mode: multiply;
+  transition: background-color 0.15s ease;
+}
+.citemate-pdf-text-layer span.citemate-hl-span:hover {
+  background-color: color-mix(in srgb, var(--cm-hl-color, #1a8bff) 46%, transparent);
+}
+.citemate-pdf-text-layer .markedContent {
+  top: 0;
+  height: 0;
+}
+.citemate-pdf-text-layer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: -1;
+  cursor: default;
+  user-select: none;
+}
