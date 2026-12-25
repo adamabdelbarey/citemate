@@ -311,10 +311,25 @@ export async function updateUserProfile(
     >
   >
 ): Promise<void> {
-  await updateDoc(doc(db, "users", uid), stripUndefined({
-    ...updates,
-    updatedAt: serverTimestamp(),
-  }));
+  const ref = doc(db, "users", uid);
+  try {
+    await updateDoc(ref, stripUndefined({
+      ...updates,
+      updatedAt: serverTimestamp(),
+    }));
+  } catch (err: any) {
+    if (err?.code === "permission-denied" && ("userRole" in updates || "heardFrom" in updates)) {
+      const { userRole: _r, heardFrom: _h, ...coreUpdates } = updates;
+      if (Object.keys(coreUpdates).length > 0) {
+        await updateDoc(ref, stripUndefined({
+          ...coreUpdates,
+          updatedAt: serverTimestamp(),
+        }));
+      }
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function saveUserGeminiKey(uid: string, apiKey: string): Promise<string> {
@@ -508,14 +523,28 @@ export async function addProjectMemory(
   const clean = fact.trim().slice(0, 1800);
   if (!clean) return;
   const mRef = doc(collection(db, "users", uid, "projects", projectId, "memory"));
-  await setDoc(mRef, stripUndefined({
+  const fullPayload = stripUndefined({
     fact: clean,
     sourceSessionId: sourceSessionId || null,
     sourceMessageId: sourceMessageId || null,
     sourceMessageSnippet: sourceMessageSnippet ? sourceMessageSnippet.trim().slice(0, 180) : null,
     category: category || "research",
     createdAt: serverTimestamp(),
-  }));
+  });
+  try {
+    await setDoc(mRef, fullPayload);
+  } catch (err: any) {
+    if (err?.code === "permission-denied") {
+      await setDoc(mRef, stripUndefined({
+        fact: clean,
+        sourceSessionId: sourceSessionId || null,
+        category: category || "research",
+        createdAt: serverTimestamp(),
+      }));
+    } else {
+      throw err;
+    }
+  }
   await updateDoc(doc(db, "users", uid, "projects", projectId), {
     memoryCount: increment(1),
     updatedAt: serverTimestamp(),
@@ -606,23 +635,34 @@ export async function createSession(
 ): Promise<SessionDoc> {
   const colRef = collection(db, "users", uid, "projects", projectId, "sessions");
   const sRef = forcedId ? doc(colRef, forcedId) : doc(colRef);
-  const data = {
+  const { deepResearch, ...baseConfig } = config;
+  const fullData = {
     title: title.trim().slice(0, 120) || "New evidence session",
     projectId,
     projectName,
-    ...config,
+    ...baseConfig,
+    ...(deepResearch !== undefined ? { deepResearch: Boolean(deepResearch) } : {}),
     memoryEnabled,
     status: "idle" as const,
     messageCount: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
-  await setDoc(sRef, stripUndefined(data));
+  try {
+    await setDoc(sRef, stripUndefined(fullData));
+  } catch (err: any) {
+    if (err?.code === "permission-denied" && deepResearch !== undefined) {
+      const { deepResearch: _dr, ...compatData } = fullData;
+      await setDoc(sRef, stripUndefined(compatData));
+    } else {
+      throw err;
+    }
+  }
   await updateDoc(doc(db, "users", uid, "projects", projectId), {
     sessionCount: increment(1),
     updatedAt: serverTimestamp(),
-  });
-  return { id: sRef.id, ...data };
+  }).catch(() => undefined);
+  return { id: sRef.id, ...fullData };
 }
 
 export async function getSession(
@@ -685,13 +725,31 @@ export async function updateSession(
     >
   >
 ): Promise<void> {
-  await updateDoc(
-    doc(db, "users", uid, "projects", projectId, "sessions", sessionId),
-    stripUndefined({
-      ...updates,
-      updatedAt: serverTimestamp(),
-    })
-  );
+  const ref = doc(db, "users", uid, "projects", projectId, "sessions", sessionId);
+  try {
+    await updateDoc(
+      ref,
+      stripUndefined({
+        ...updates,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (err: any) {
+    if (err?.code === "permission-denied" && "deepResearch" in updates) {
+      const { deepResearch: _dr, ...compatUpdates } = updates;
+      if (Object.keys(compatUpdates).length > 0) {
+        await updateDoc(
+          ref,
+          stripUndefined({
+            ...compatUpdates,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function deleteSession(uid: string, projectId: string, sessionId: string): Promise<void> {
@@ -794,7 +852,7 @@ export async function addSessionMessage(
   await updateDoc(doc(db, "users", uid, "projects", projectId, "sessions", sessionId), {
     messageCount: increment(1),
     updatedAt: serverTimestamp(),
-  });
+  }).catch(() => undefined);
   return { id: mRef.id, ...msg, charts: safeCharts, images: safeImages, createdAt: new Date().toISOString() };
 }
 

@@ -10,7 +10,8 @@ rules_version = '2';
 // Collections:
 //   - /users/{userId}
 //       displayName (string), email (string), photoURL (string|null),
-//       institution (string|null), hasInstitutionalAccess (bool),
+//       institution (string|null), userRole (string|null, optional),
+//       heardFrom (string|null, optional), hasInstitutionalAccess (bool),
 //       defaultCitationStyle (apa7|ieee|mla|chicago|harvard),
 //       preferredTheme (light|dark|system), memoryEnabled (bool, optional),
 //       hasGeminiKey (bool), geminiKeyHint (string|null),
@@ -29,13 +30,15 @@ rules_version = '2';
 //   - /users/{userId}/projects/{projectId}/files/{fileId}/chunks/{chunkId}
 //       index (int), text (string)
 //   - /users/{userId}/projects/{projectId}/memory/{memoryId}
-//       fact (string), sourceSessionId (string|null), category (string|null),
-//       createdAt (timestamp)
+//       fact (string), sourceSessionId (string|null),
+//       sourceMessageId (string|null, optional),
+//       sourceMessageSnippet (string|null, optional),
+//       category (string|null), createdAt (timestamp)
 //   - /users/{userId}/projects/{projectId}/sessions/{sessionId}
 //       title (string), projectId (string == path), projectName (string),
 //       shareId (string|null, optional), memoryEnabled (bool, optional),
-//       intention, dateMode, dateFrom, dateTo, databaseMode,
-//       selectedDatabases, accessFilter, institutionalAccess,
+//       deepResearch (bool, optional), intention, dateMode, dateFrom, dateTo,
+//       databaseMode, selectedDatabases, accessFilter, institutionalAccess,
 //       outputPreferences, status, messageCount, createdAt, updatedAt
 //   - /users/{userId}/projects/{projectId}/sessions/{sessionId}/messages/{messageId}
 //       role (user|assistant), content (string), senderUid (string|null),
@@ -45,8 +48,8 @@ rules_version = '2';
 //       papers, createdAt (timestamp)
 //   - /remoteChats/{shareId}
 //       ownerUid, ownerName, title, projectName, projectContextSummary,
-//       intention, dateMode, dateFrom, dateTo, databaseMode,
-//       selectedDatabases, accessFilter, institutionalAccess,
+//       deepResearch (bool, optional), intention, dateMode, dateFrom, dateTo,
+//       databaseMode, selectedDatabases, accessFilter, institutionalAccess,
 //       outputPreferences, allowContinue (bool), status, messageCount,
 //       createdAt, updatedAt
 //   - /remoteChats/{shareId}/messages/{messageId}
@@ -151,6 +154,7 @@ service cloud.firestore {
     function isValidUser(data) {
       return hasOnlyAllowedFields([
                'displayName', 'email', 'photoURL', 'institution',
+               'userRole', 'heardFrom',
                'hasInstitutionalAccess', 'defaultCitationStyle',
                'preferredTheme', 'memoryEnabled', 'geminiOnboardingDone',
                'geminiKeyHint', 'hasGeminiKey', 'createdAt', 'updatedAt'
@@ -165,6 +169,8 @@ service cloud.firestore {
              (data.email == '' || isValidEmail(data.email)) &&
              isValidNullableUrlField(data, 'photoURL') &&
              isValidNullableStringField(data, 'institution', 0, 300) &&
+             isValidNullableStringField(data, 'userRole', 0, 120) &&
+             isValidNullableStringField(data, 'heardFrom', 0, 120) &&
              data.hasInstitutionalAccess is bool &&
              data.defaultCitationStyle in ['apa7', 'ieee', 'mla', 'chicago', 'harvard'] &&
              data.preferredTheme in ['light', 'dark', 'system'] &&
@@ -235,10 +241,15 @@ service cloud.firestore {
     }
 
     function isValidMemoryItem(data) {
-      return hasOnlyAllowedFields(['fact', 'sourceSessionId', 'category', 'createdAt']) &&
+      return hasOnlyAllowedFields([
+               'fact', 'sourceSessionId', 'sourceMessageId',
+               'sourceMessageSnippet', 'category', 'createdAt'
+             ]) &&
              hasRequiredFields(['fact', 'createdAt']) &&
              isValidString(data.fact, 1, 2000) &&
              isValidNullableStringField(data, 'sourceSessionId', 0, 128) &&
+             isValidNullableStringField(data, 'sourceMessageId', 0, 128) &&
+             isValidNullableStringField(data, 'sourceMessageSnippet', 0, 300) &&
              isValidNullableStringField(data, 'category', 0, 64) &&
              data.createdAt is timestamp;
     }
@@ -246,10 +257,10 @@ service cloud.firestore {
     function isValidSession(data, projectId) {
       return hasOnlyAllowedFields([
                'title', 'projectId', 'projectName', 'shareId', 'memoryEnabled',
-               'intention', 'dateMode', 'dateFrom', 'dateTo', 'databaseMode',
-               'selectedDatabases', 'accessFilter', 'institutionalAccess',
-               'outputPreferences', 'status', 'messageCount',
-               'createdAt', 'updatedAt'
+               'deepResearch', 'intention', 'dateMode', 'dateFrom', 'dateTo',
+               'databaseMode', 'selectedDatabases', 'accessFilter',
+               'institutionalAccess', 'outputPreferences', 'status',
+               'messageCount', 'createdAt', 'updatedAt'
              ]) &&
              hasRequiredFields([
                'title', 'projectId', 'projectName', 'intention',
@@ -262,6 +273,7 @@ service cloud.firestore {
              isValidString(data.projectName, 0, 200) &&
              isValidNullableStringField(data, 'shareId', 0, 128) &&
              isValidOptionalBool(data, 'memoryEnabled') &&
+             isValidOptionalBool(data, 'deepResearch') &&
              data.intention in ['support', 'verify', 'topic', 'question'] &&
              data.dateMode in ['any', 'recent', 'custom'] &&
              isValidNullableDateField(data, 'dateFrom') &&
@@ -306,7 +318,7 @@ service cloud.firestore {
     function isValidRemoteChat(data) {
       return hasOnlyAllowedFields([
                'ownerUid', 'ownerName', 'title', 'projectName',
-               'projectContextSummary', 'intention', 'dateMode',
+               'projectContextSummary', 'deepResearch', 'intention', 'dateMode',
                'dateFrom', 'dateTo', 'databaseMode', 'selectedDatabases',
                'accessFilter', 'institutionalAccess', 'outputPreferences',
                'allowContinue', 'status', 'messageCount',
@@ -324,6 +336,7 @@ service cloud.firestore {
              isValidString(data.title, 1, 300) &&
              isValidString(data.projectName, 0, 200) &&
              isValidString(data.projectContextSummary, 0, 100000) &&
+             isValidOptionalBool(data, 'deepResearch') &&
              data.intention in ['support', 'verify', 'topic', 'question'] &&
              data.dateMode in ['any', 'recent', 'custom'] &&
              isValidNullableDateField(data, 'dateFrom') &&

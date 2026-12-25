@@ -142,11 +142,12 @@ export function ResearchComposer({
   const [error, setError] = useState<string | null>(null);
 
   const recognitionRef = useRef<any>(null);
+  const wantListeningRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const baseVoiceTextRef = useRef("");
-  const finalVoiceTextRef = useRef("");
+  const liveVoiceTextRef = useRef("");
 
   const releaseMicStream = () => {
     const s = mediaStreamRef.current;
@@ -164,6 +165,7 @@ export function ResearchComposer({
   };
 
   const stopAllAudio = () => {
+    wantListeningRef.current = false;
     const rec = recognitionRef.current;
     recognitionRef.current = null;
     if (rec) {
@@ -171,7 +173,6 @@ export function ResearchComposer({
         rec.onresult = null;
         rec.onend = null;
         rec.onerror = null;
-        rec.abort?.();
         rec.stop?.();
       } catch {
         // ignore
@@ -274,13 +275,12 @@ export function ResearchComposer({
 
   const toggleVoiceInput = async () => {
     if (isListening) {
+      wantListeningRef.current = false;
       const mr = mediaRecorderRef.current;
       if (mr && mr.state !== "inactive") {
-        // triggers onstop which immediately releases mic tracks and transcribes
         mr.stop();
         return;
       }
-      // For SpeechRecognition, call stop() (NOT abort()) so the buffered final transcript flushes cleanly!
       const rec = recognitionRef.current;
       if (rec) {
         try {
@@ -305,7 +305,8 @@ export function ResearchComposer({
 
     setError(null);
     baseVoiceTextRef.current = text.trim();
-    finalVoiceTextRef.current = "";
+    liveVoiceTextRef.current = "";
+    wantListeningRef.current = true;
 
     const w = window as any;
     const SpeechRec = w?.SpeechRecognition || w?.webkitSpeechRecognition;
@@ -315,76 +316,101 @@ export function ResearchComposer({
       return;
     }
 
-    // Do NOT open+close getUserMedia before SpeechRecognition.start() — on Windows/Chrome that causes
-    // a mic hardware lock race on the very first recording. SpeechRecognition requests mic access directly.
-    const rec = new SpeechRec();
-    rec.lang = navigator.language || "en-US";
-    rec.interimResults = true;
-    rec.continuous = true;
-    rec.maxAlternatives = 1;
+    const startSpeechSession = () => {
+      if (!wantListeningRef.current) return;
+      const rec = new SpeechRec();
+      rec.lang = navigator.language || "en-US";
+      rec.interimResults = true;
+      rec.continuous = true;
+      rec.maxAlternatives = 1;
 
-    let fellBack = false;
-    rec.onresult = (event: any) => {
-      let interim = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i];
-        const seg = (res?.[0]?.transcript || "").trim();
-        if (!seg) continue;
-        if (res.isFinal) {
-          finalVoiceTextRef.current = `${finalVoiceTextRef.current} ${seg}`.trim();
-        } else {
-          interim = `${interim} ${seg}`.trim();
+      let fellBack = false;
+
+      rec.onresult = (event: any) => {
+        // Rebuild complete transcript from event.results[0..n] so real-time interim & final words
+        // stream instantaneously into the input box with zero dropped or duplicated words.
+        let finalPart = "";
+        let interimPart = "";
+        for (let i = 0; i < event.results.length; i++) {
+          const res = event.results[i];
+          const seg = String(res?.[0]?.transcript || "").trim();
+          if (!seg) continue;
+          if (res.isFinal) {
+            finalPart = finalPart ? `${finalPart} ${seg}` : seg;
+          } else {
+            interimPart = interimPart ? `${interimPart} ${seg}` : seg;
+          }
         }
-      }
-      const spoken = `${finalVoiceTextRef.current} ${interim}`.trim();
-      const base = baseVoiceTextRef.current;
-      setText(base ? `${base} ${spoken}` : spoken);
-    };
+        const spoken = [finalPart, interimPart].filter(Boolean).join(" ").trim();
+        liveVoiceTextRef.current = spoken;
+        const base = baseVoiceTextRef.current;
+        setText(base ? (spoken ? `${base} ${spoken}` : base) : spoken);
+      };
 
-    rec.onerror = async (event: any) => {
-      const code = String(event?.error || "");
-      if (code === "no-speech" || code === "aborted") {
+      rec.onerror = async (event: any) => {
+        const code = String(event?.error || "");
+        if (code === "no-speech" || code === "aborted") {
+          return;
+        }
+        if (code === "network" || code === "service-not-allowed") {
+          fellBack = true;
+          wantListeningRef.current = false;
+          try {
+            rec.stop();
+          } catch {
+            // ignore
+          }
+          await startMediaRecorderFallback(null);
+          return;
+        }
+        wantListeningRef.current = false;
         releaseMicStream();
-        return;
-      }
-      if (code === "network" || code === "service-not-allowed") {
-        fellBack = true;
-        try {
-          rec.stop();
-        } catch {
-          // ignore
-        }
-        await startMediaRecorderFallback();
-        return;
-      }
-      releaseMicStream();
-      recognitionRef.current = null;
-      setError(
-        code === "not-allowed"
-          ? "Microphone permission denied. Click the lock/mic icon in your browser address bar."
-          : code === "audio-capture"
-            ? "No microphone detected. Check your input device."
-            : `Microphone error: ${code || "unknown"}`
-      );
-      setIsListening(false);
-    };
+        recognitionRef.current = null;
+        setError(
+          code === "not-allowed"
+            ? "Microphone permission denied. Click the lock/mic icon in your browser address bar."
+            : code === "audio-capture"
+              ? "No microphone detected. Check your input device."
+              : `Microphone error: ${code || "unknown"}`
+        );
+        setIsListening(false);
+      };
 
-    rec.onend = () => {
-      if (!fellBack) {
+      rec.onend = () => {
+        if (fellBack) return;
+        // Commit whatever was spoken in this segment so auto-restart keeps building seamlessly
+        if (liveVoiceTextRef.current) {
+          baseVoiceTextRef.current = baseVoiceTextRef.current
+            ? `${baseVoiceTextRef.current} ${liveVoiceTextRef.current}`.trim()
+            : liveVoiceTextRef.current;
+          liveVoiceTextRef.current = "";
+        }
+        // If user hasn't clicked Stop yet (e.g. Chrome auto-ended after a pause), restart seamlessly!
+        if (wantListeningRef.current) {
+          try {
+            startSpeechSession();
+            return;
+          } catch {
+            // fall through to clean stop
+          }
+        }
         releaseMicStream();
         setIsListening(false);
         recognitionRef.current = null;
         textareaRef.current?.focus();
+      };
+
+      try {
+        recognitionRef.current = rec;
+        rec.start();
+        setIsListening(true);
+      } catch {
+        wantListeningRef.current = false;
+        startMediaRecorderFallback(null);
       }
     };
 
-    try {
-      recognitionRef.current = rec;
-      rec.start();
-      setIsListening(true);
-    } catch {
-      await startMediaRecorderFallback();
-    }
+    startSpeechSession();
   };
 
   useEffect(() => {
