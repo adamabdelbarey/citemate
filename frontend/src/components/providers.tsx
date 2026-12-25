@@ -19,6 +19,7 @@ import {
   type User as FirebaseUser,
 } from "firebase/auth";
 import { auth, googleProvider } from "@/lib/firebase";
+import { SplashScreen } from "@/components/layout/splash-screen";
 import {
   ensureGeneralProject,
   ensureUserProfile,
@@ -216,7 +217,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeContext.Provider value={themeValue}>
-        <AuthContext.Provider value={authValue}>{children}</AuthContext.Provider>
+        <AuthContext.Provider value={authValue}>
+          <SplashScreen />
+          {children}
+        </AuthContext.Provider>
       </ThemeContext.Provider>
     </QueryClientProvider>
   );

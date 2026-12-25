@@ -59,6 +59,8 @@ export interface UserProfileDoc {
   hasGeminiKey: boolean;
   geminiKeyHint?: string | null;
   geminiOnboardingDone: boolean;
+  userRole?: string | null;
+  heardFrom?: string | null;
   createdAt?: any;
   updatedAt?: any;
 }
@@ -264,6 +266,8 @@ export async function ensureUserProfile(fbUser: {
       hasGeminiKey: Boolean(data.hasGeminiKey),
       geminiKeyHint: data.geminiKeyHint ?? null,
       geminiOnboardingDone: Boolean(data.geminiOnboardingDone),
+      userRole: data.userRole ?? null,
+      heardFrom: data.heardFrom ?? null,
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,
     };
@@ -301,6 +305,8 @@ export async function updateUserProfile(
       | "preferredTheme"
       | "memoryEnabled"
       | "geminiOnboardingDone"
+      | "userRole"
+      | "heardFrom"
     >
   >
 ): Promise<void> {

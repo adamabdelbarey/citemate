@@ -1060,12 +1060,32 @@ export function SessionChatView({
 
       const shareId = await shareSessionAsRemoteChat(user, session, messages, ctxSummary);
       const url = `${window.location.origin}/remote/${shareId}`;
-      await navigator.clipboard.writeText(url).catch(() => undefined);
-      setCopiedShare(true);
-      setTimeout(() => setCopiedShare(false), 3000);
       queryClient.invalidateQueries({
         queryKey: ["fb-session", user.uid, projectId, sessionId],
       });
+
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        try {
+          await navigator.share({
+            title: session.title || "CiteMate Research Session",
+            text: "Open and continue this CiteMate research chat:",
+            url,
+          });
+          setCopiedShare(true);
+          setTimeout(() => setCopiedShare(false), 3000);
+          show("Shared Remote Chat link!", "ok");
+          return;
+        } catch (shareErr: any) {
+          if (shareErr?.name === "AbortError") {
+            return;
+          }
+          // Fall through to clipboard copy if native share failed
+        }
+      }
+
+      await navigator.clipboard.writeText(url).catch(() => undefined);
+      setCopiedShare(true);
+      setTimeout(() => setCopiedShare(false), 3000);
       show("Remote Chat link copied! Others can open & continue chatting.", "ok");
     } catch (err) {
       show(err instanceof Error ? err.message : "Could not create Remote Chat link", "error");

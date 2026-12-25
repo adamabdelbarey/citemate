@@ -258,22 +258,68 @@ body {
 
 /* Brain icon reflection is now applied directly to the SVG strokes inside ThinkingTrace (no container box sheen). */
 
-.citemate-steady-dots {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image: radial-gradient(rgba(18, 56, 130, 0.14) 0.5px, transparent 0.5px);
-  background-size: 4px 4px;
-  opacity: 0.35;
+/* === GPU-Composited Smoothly Drifting Dot Layers (both Light & Dark modes, zero JS overhead) === */
+@keyframes cmDotsDriftA {
+  0%   { transform: translate3d(0px, 0px, 0); }
+  50%  { transform: translate3d(-28px, -22px, 0); }
+  100% { transform: translate3d(0px, 0px, 0); }
 }
-.dark .citemate-steady-dots {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 0.45px, transparent 0.45px);
-  background-size: 3.5px 3.5px;
-  opacity: 0.22;
+@keyframes cmDotsDriftB {
+  0%   { transform: translate3d(0px, 0px, 0); }
+  50%  { transform: translate3d(24px, -18px, 0); }
+  100% { transform: translate3d(0px, 0px, 0); }
+}
+
+.citemate-moving-dots {
+  position: absolute;
+  inset: -40px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: opacity 0.9s ease;
+}
+
+.citemate-moving-dots-a {
+  background-image: radial-gradient(rgba(26, 102, 230, 0.34) 1.25px, transparent 1.25px);
+  background-size: 26px 26px;
+  opacity: 0.42;
+  animation: cmDotsDriftA 18s ease-in-out infinite;
+}
+.citemate-moving-dots-b {
+  background-image: radial-gradient(rgba(14, 148, 200, 0.28) 1px, transparent 1px);
+  background-size: 38px 38px;
+  background-position: 13px 11px;
+  opacity: 0.34;
+  animation: cmDotsDriftB 24s ease-in-out infinite;
+}
+
+.dark .citemate-moving-dots-a {
+  background-image: radial-gradient(rgba(96, 165, 250, 0.42) 1.2px, transparent 1.2px);
+  opacity: 0.36;
+}
+.dark .citemate-moving-dots-b {
+  background-image: radial-gradient(rgba(56, 189, 248, 0.32) 1px, transparent 1px);
+  opacity: 0.28;
+}
+
+.citemate-moving-dots-active {
+  opacity: 0.58;
+}
+.dark .citemate-moving-dots-active {
+  opacity: 0.5;
+}
+
+/* Splash screen progress bar (3s smooth fill) */
+@keyframes cmSplashFill {
+  0%   { width: 0%; }
+  100% { width: 100%; }
+}
+.cm-splash-bar {
+  animation: cmSplashFill 2.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .citemate-ambient-blob {
+  .citemate-ambient-blob,
+  .citemate-moving-dots {
     animation: none !important;
   }
 }

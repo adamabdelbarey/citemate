@@ -262,7 +262,7 @@ export function ResearchComposer({
         }
       };
 
-      recorder.start();
+      recorder.start(250);
       setIsListening(true);
     } catch {
       releaseMicStream();
@@ -277,6 +277,18 @@ export function ResearchComposer({
       if (mr && mr.state !== "inactive") {
         // triggers onstop which immediately releases mic tracks and transcribes
         mr.stop();
+        return;
+      }
+      // For SpeechRecognition, call stop() (NOT abort()) so the buffered final transcript flushes cleanly!
+      const rec = recognitionRef.current;
+      if (rec) {
+        try {
+          rec.stop();
+        } catch {
+          stopAllAudio();
+        }
+        setIsListening(false);
+        textareaRef.current?.focus();
         return;
       }
       stopAllAudio();
@@ -294,35 +306,16 @@ export function ResearchComposer({
     baseVoiceTextRef.current = text.trim();
     finalVoiceTextRef.current = "";
 
-    let permStream: MediaStream | null = null;
-    if (navigator.mediaDevices?.getUserMedia) {
-      try {
-        permStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      } catch {
-        setError("Microphone blocked. Allow mic permission in the browser address bar and retry.");
-        return;
-      }
-    }
-
     const w = window as any;
     const SpeechRec = w?.SpeechRecognition || w?.webkitSpeechRecognition;
 
     if (!SpeechRec) {
-      await startMediaRecorderFallback(permStream);
+      await startMediaRecorderFallback(null);
       return;
     }
 
-    // Immediately disable temporary permission stream before SpeechRecognition acquires mic
-    permStream?.getTracks().forEach((tr) => {
-      try {
-        tr.enabled = false;
-        tr.stop();
-      } catch {
-        // ignore
-      }
-    });
-    permStream = null;
-
+    // Do NOT open+close getUserMedia before SpeechRecognition.start() — on Windows/Chrome that causes
+    // a mic hardware lock race on the very first recording. SpeechRecognition requests mic access directly.
     const rec = new SpeechRec();
     rec.lang = navigator.language || "en-US";
     rec.interimResults = true;

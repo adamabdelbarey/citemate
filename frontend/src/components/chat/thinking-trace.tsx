@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useId, useState } from "react";
+import { memo, useId, useState } from "react";
 import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import type { ThinkingStep } from "@/lib/firestore-db";
 import { cn } from "@/lib/utils";
@@ -81,10 +81,7 @@ export const ThinkingTrace = memo(function ThinkingTrace({
   live?: boolean;
   brandLabel?: string;
 }) {
-  const [open, setOpen] = useState(live);
-  useEffect(() => {
-    if (live) setOpen(true);
-  }, [live]);
+  const [open, setOpen] = useState(false);
 
   const activeStep =
     steps.find((s) => !s.done && s.phase !== "done") || steps[steps.length - 1];

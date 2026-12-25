@@ -4,10 +4,10 @@ import { memo } from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * Lightweight, zero-lag GPU-composited ambient light + steady fine micro-dot texture.
+ * Lightweight, zero-lag GPU-composited ambient light + dual-layer smoothly drifting dots.
+ * - Uses pure CSS transform: translate3d() keyframes on the GPU compositor thread (zero JS loops, minimal CPU/GPU).
  * - Never resets or force-stops its keyframes when AI finishes replying.
- * - Wide, clearly noticeable sweeping drift with restrained, low-glare brightness.
- * - Steady ultra-fine static micro-dots (never move, zero lag).
+ * - Looks crisp and atmospheric in both Light Mode and Dark Mode.
  */
 export const AmbientParticles = memo(function AmbientParticles({
   active = false,
@@ -45,8 +45,19 @@ export const AmbientParticles = memo(function AmbientParticles({
         )}
       />
 
-      {/* Steady ultra-fine static micro-dot texture */}
-      <div className="citemate-steady-dots" />
+      {/* Dual-layer GPU-composited drifting ambient dots (parallax float in both modes) */}
+      <div
+        className={cn(
+          "citemate-moving-dots citemate-moving-dots-a",
+          active && "citemate-moving-dots-active"
+        )}
+      />
+      <div
+        className={cn(
+          "citemate-moving-dots citemate-moving-dots-b",
+          active && "citemate-moving-dots-active"
+        )}
+      />
     </div>
   );
 });
