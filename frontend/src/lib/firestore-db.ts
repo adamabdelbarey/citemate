@@ -113,6 +113,7 @@ export interface SessionConfig {
   accessFilter: "open_only" | "paid_ok" | "both";
   institutionalAccess: "yes" | "no" | "no_preference";
   outputPreferences: string[];
+  deepResearch?: boolean;
 }
 
 export interface SessionDoc extends SessionConfig {
@@ -680,6 +681,7 @@ export async function updateSession(
       | "accessFilter"
       | "institutionalAccess"
       | "outputPreferences"
+      | "deepResearch"
     >
   >
 ): Promise<void> {

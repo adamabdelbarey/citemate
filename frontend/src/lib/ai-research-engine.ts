@@ -1009,11 +1009,14 @@ export async function runAiResearchSession(input: RunSessionInput): Promise<RunS
         : undefined;
   const dateTo = effectiveConfig.dateMode === "custom" ? effectiveConfig.dateTo || undefined : undefined;
 
-  const activeDbLabel =
-    effectiveConfig.databaseMode === "specific" && effectiveConfig.selectedDatabases.length > 0
+  const isDeepResearch = Boolean(effectiveConfig.deepResearch);
+  const activeDbLabel = isDeepResearch
+    ? "Deep Web, arXiv, Semantic Scholar, OpenAlex, MDPI, UN Stats, Crossref & Europe PMC"
+    : effectiveConfig.databaseMode === "specific" && effectiveConfig.selectedDatabases.length > 0
       ? effectiveConfig.selectedDatabases.join(", ").toUpperCase()
       : "OpenAlex, MDPI, UN Stats, World Bank, Crossref & Europe PMC";
   const appliedFilterBits = [
+    isDeepResearch ? "Mode: Deep Research" : "",
     effectiveConfig.databaseMode === "specific" ? `Sources: ${activeDbLabel}` : "",
     dateFrom || dateTo ? `Dates: ${(dateFrom || "any").slice(0, 4)}–${(dateTo || "now").slice(0, 4)}` : "",
     effectiveConfig.accessFilter === "open_only" ? "Open-access PDFs only" : "",
@@ -1022,7 +1025,7 @@ export async function runAiResearchSession(input: RunSessionInput): Promise<RunS
 
   startStep(
     "searching",
-    `Searching ${activeDbLabel}`,
+    isDeepResearch ? "Running Deep Research across the internet & scholarly archives" : `Searching ${activeDbLabel}`,
     appliedFilterBits.length > 0
       ? `${appliedFilterBits.join(" · ")} · Queries: ${queries.join(" · ")}`
       : `Queries: ${queries.join(" · ")}`
@@ -1035,11 +1038,12 @@ export async function runAiResearchSession(input: RunSessionInput): Promise<RunS
     signal,
     body: JSON.stringify({
       queries,
-      databaseMode: effectiveConfig.databaseMode,
+      databaseMode: isDeepResearch ? "all" : effectiveConfig.databaseMode,
       selectedDatabases: effectiveConfig.selectedDatabases,
       dateFrom,
       dateTo,
       accessFilter: effectiveConfig.accessFilter,
+      deepResearch: isDeepResearch,
     }),
   });
   if (!searchRes.ok) {
@@ -1075,7 +1079,8 @@ export async function runAiResearchSession(input: RunSessionInput): Promise<RunS
     }
   }
 
-  const targetList = screened.slice(0, 12);
+  const targetList = screened.slice(0, isDeepResearch ? 18 : 12);
+  const maxPdfScans = isDeepResearch ? 12 : 8;
   let pdfsScannedCount = 0;
   const keptPapers: StoredPaperEvidence[] = [];
 
@@ -1094,7 +1099,7 @@ export async function runAiResearchSession(input: RunSessionInput): Promise<RunS
     let pdfPageCount: number | null = null;
     let pdfFetchable = false;
 
-    if ((paper.pdfUrl || paper.doi) && pdfsScannedCount < 8) {
+    if ((paper.pdfUrl || paper.doi) && pdfsScannedCount < maxPdfScans) {
       try {
         const pdfQs = new URLSearchParams();
         if (paper.pdfUrl) pdfQs.set("url", paper.pdfUrl);

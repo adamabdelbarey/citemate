@@ -416,6 +416,7 @@ export function SessionChatView({
           accessFilter: initialSession.accessFilter,
           institutionalAccess: initialSession.institutionalAccess,
           outputPreferences: initialSession.outputPreferences,
+          deepResearch: Boolean(initialSession.deepResearch),
         }
       : {
           intention: "support",
@@ -427,6 +428,7 @@ export function SessionChatView({
           accessFilter: "both",
           institutionalAccess: "no_preference",
           outputPreferences: ["highlighted_pdfs", "exact_passages", "in_text_citations", "apa7_references"],
+          deepResearch: false,
         }
   );
   const [memoryEnabled, setMemoryEnabled] = useState(
@@ -495,6 +497,7 @@ export function SessionChatView({
         accessFilter: session.accessFilter,
         institutionalAccess: session.institutionalAccess,
         outputPreferences: session.outputPreferences,
+        deepResearch: Boolean(session.deepResearch),
       });
       setMemoryEnabled(session.memoryEnabled !== false);
     }

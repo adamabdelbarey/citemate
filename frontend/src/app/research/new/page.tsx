@@ -83,6 +83,7 @@ function NewResearchContent() {
   const initialQuery = searchParams.get("q") || "";
   const cmdParam = searchParams.get("cmd");
   const projectParam = searchParams.get("project") || "";
+  const deepParam = searchParams.get("deep") === "1";
   const [composerQuote, setComposerQuote] = useState<ComposerQuoteChip | null>(null);
   const [composerPlaceholder, setComposerPlaceholder] = useState<string>(
     "Ask anything, paste a claim, or attach full files..."
@@ -104,6 +105,7 @@ function NewResearchContent() {
       "in_text_citations",
       "apa7_references",
     ],
+    deepResearch: deepParam,
   });
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [selectedProjectId, setSelectedProjectId] = useState<string>(projectParam);

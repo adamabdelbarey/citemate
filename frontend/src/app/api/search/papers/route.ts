@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 interface RawAuthor {
   fullName: string;
@@ -462,6 +463,215 @@ async function searchUNStatsAndReports(
   return { ok: true, papers };
 }
 
+async function searchArxiv(
+  query: string,
+  limit: number
+): Promise<{ ok: boolean; papers: RawPaper[]; error?: string }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 11000);
+  try {
+    const params = new URLSearchParams({
+      search_query: `all:${query}`,
+      start: "0",
+      max_results: String(Math.min(limit, 12)),
+      sortBy: "relevance",
+      sortOrder: "descending",
+    });
+    const res = await fetch(`https://export.arxiv.org/api/query?${params.toString()}`, {
+      signal: ctrl.signal,
+      headers: { "User-Agent": "CiteMate/2.0 (Academic Evidence Platform)" },
+    });
+    if (!res.ok) return { ok: false, papers: [], error: `arXiv HTTP ${res.status}` };
+    const xml = await res.text();
+    const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
+    const papers: RawPaper[] = [];
+    for (const [idx, entry] of entries.entries()) {
+      const rawTitle = entry.match(/<title>([\s\S]*?)<\/title>/)?.[1];
+      const title = stripXml(rawTitle);
+      if (!title) continue;
+      const rawAbs = entry.match(/<summary>([\s\S]*?)<\/summary>/)?.[1];
+      const idUrl = entry.match(/<id>([\s\S]*?)<\/id>/)?.[1]?.trim() || "";
+      const arxivId = idUrl.replace(/^https?:\/\/arxiv\.org\/abs\//i, "").replace(/v\d+$/, "").trim();
+      const published = entry.match(/<published>(\d{4})-\d{2}-\d{2}/)?.[1];
+      const doiMatch = entry.match(/<arxiv:doi[^>]*>([\s\S]*?)<\/arxiv:doi>/)?.[1];
+      const doi = normalizeDoi(doiMatch);
+      const authorMatches = Array.from(entry.matchAll(/<author>\s*<name>([\s\S]*?)<\/name>/g));
+      const authors: RawAuthor[] = authorMatches
+        .map((m) => stripXml(m[1]))
+        .filter((n): n is string => Boolean(n))
+        .map((n) => ({ fullName: n, ...splitName(n) }));
+
+      papers.push({
+        id: `arxiv_${idx}_${arxivId || idx}`,
+        title,
+        doi,
+        abstract: stripXml(rawAbs),
+        publicationYear: published ? Number(published) : null,
+        publicationDate: published || null,
+        journal: "arXiv Preprint",
+        publisher: "arXiv",
+        publicationType: "preprint",
+        isOpenAccess: true,
+        accessStatus: "open_access_full_text",
+        sourceUrl: arxivId ? `https://arxiv.org/abs/${arxivId}` : idUrl || null,
+        pdfUrl: arxivId ? `https://arxiv.org/pdf/${arxivId}.pdf` : null,
+        authors,
+        providers: ["arxiv"],
+        rawScore: Math.max(0.3, 0.95 - idx * 0.05),
+      });
+    }
+    return { ok: true, papers };
+  } catch {
+    return { ok: false, papers: [], error: "arXiv request failed or timed out." };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function searchSemanticScholar(
+  query: string,
+  limit: number,
+  dateFrom?: string,
+  dateTo?: string,
+  oaOnly?: boolean
+): Promise<{ ok: boolean; papers: RawPaper[]; error?: string }> {
+  const params = new URLSearchParams({
+    query,
+    limit: String(Math.min(limit, 12)),
+    fields: "title,abstract,year,venue,authors,citationCount,isOpenAccess,openAccessPdf,externalIds,url",
+  });
+  if (dateFrom || dateTo) {
+    params.set("year", `${(dateFrom || "1900").slice(0, 4)}-${(dateTo || "2030").slice(0, 4)}`);
+  }
+  if (oaOnly) params.set("openAccessPdf", "");
+  const data = await fetchJson(
+    `https://api.semanticscholar.org/graph/v1/paper/search?${params.toString()}`,
+    10000
+  );
+  if (!data || !Array.isArray(data.data)) {
+    return { ok: false, papers: [], error: "Semantic Scholar request failed or rate-limited." };
+  }
+  const papers: RawPaper[] = [];
+  for (const [idx, item] of data.data.entries()) {
+    const title = String(item.title || "").trim();
+    if (!title) continue;
+    const doi = normalizeDoi(item.externalIds?.DOI);
+    const pdfUrl = item.openAccessPdf?.url || null;
+    const isOa = Boolean(item.isOpenAccess || pdfUrl);
+    if (oaOnly && !isOa) continue;
+    const authors: RawAuthor[] = (item.authors || [])
+      .map((a: any) => {
+        const nm = String(a?.name || "").trim();
+        if (!nm) return null;
+        return { fullName: nm, ...splitName(nm) };
+      })
+      .filter(Boolean);
+    papers.push({
+      id: `s2_${idx}_${doi || item.paperId || idx}`,
+      title,
+      doi,
+      abstract: item.abstract ? String(item.abstract).trim() : null,
+      publicationYear: typeof item.year === "number" ? item.year : null,
+      publicationDate: typeof item.year === "number" ? String(item.year) : null,
+      journal: item.venue || null,
+      publisher: null,
+      publicationType: "journal-article",
+      citationCount: typeof item.citationCount === "number" ? item.citationCount : null,
+      isOpenAccess: isOa,
+      accessStatus: pdfUrl ? "open_access_full_text" : "metadata_or_abstract_only",
+      sourceUrl: item.url || (doi ? `https://doi.org/${doi}` : null),
+      pdfUrl,
+      authors,
+      providers: ["semantic_scholar"],
+      rawScore: Math.max(0.3, 0.92 - idx * 0.05),
+    });
+  }
+  return { ok: true, papers };
+}
+
+/**
+ * Deep Web Research: searches the broader internet (universities, .edu/.gov, preprints,
+ * ResearchGate, Nature, ScienceDirect, PLOS, WHO, NIH, direct PDFs) via open web search.
+ */
+async function searchDeepWebPapers(
+  query: string,
+  limit: number
+): Promise<{ ok: boolean; papers: RawPaper[]; error?: string }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 11000);
+  try {
+    const searchQ = `${query} research paper pdf OR study`;
+    const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(searchQ)}`, {
+      signal: ctrl.signal,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+    });
+    if (!res.ok) return { ok: false, papers: [], error: `Deep web HTTP ${res.status}` };
+    const html = await res.text();
+
+    const papers: RawPaper[] = [];
+    const blockRe = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>|<div[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/div>)?/gi;
+    let m: RegExpExecArray | null;
+    let idx = 0;
+    while ((m = blockRe.exec(html)) !== null && papers.length < limit) {
+      let href = (m[1] || "").replace(/&amp;/g, "&");
+      const uddg = href.match(/[?&]uddg=([^&]+)/);
+      if (uddg) {
+        try {
+          href = decodeURIComponent(uddg[1]);
+        } catch {
+          // keep original
+        }
+      }
+      if (!/^https?:\/\//i.test(href)) continue;
+      const title = stripXml(m[2])?.replace(/\s*-\s*PDF$/i, "").trim();
+      const snippet = stripXml(m[3] || m[4] || "");
+      if (!title || title.length < 12) continue;
+
+      let host = "";
+      try {
+        host = new URL(href).hostname.replace(/^www\./, "");
+      } catch {
+        continue;
+      }
+
+      const isPdfUrl = /\.pdf(\?|$)/i.test(href) || /arxiv\.org\/pdf\//i.test(href);
+      const doiInUrl = href.match(/(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)/)?.[1] || null;
+      const yearMatch = `${title} ${snippet || ""}`.match(/\b(199\d|20[0-2]\d)\b/);
+
+      papers.push({
+        id: `web_${idx}_${normalizeTitle(title).slice(0, 24)}`,
+        title,
+        doi: normalizeDoi(doiInUrl),
+        abstract: snippet || null,
+        publicationYear: yearMatch ? Number(yearMatch[1]) : null,
+        publicationDate: yearMatch ? yearMatch[1] : null,
+        journal: host,
+        publisher: host,
+        publicationType: isPdfUrl ? "report" : "web-research",
+        isOpenAccess: isPdfUrl,
+        accessStatus: isPdfUrl ? "open_access_full_text" : "metadata_or_abstract_only",
+        sourceUrl: href,
+        pdfUrl: isPdfUrl ? href : null,
+        authors: [{ fullName: host, isCorporate: true }],
+        providers: ["deep_web"],
+        rawScore: Math.max(0.28, (isPdfUrl ? 0.85 : 0.68) - idx * 0.04),
+      });
+      idx++;
+    }
+
+    return { ok: true, papers };
+  } catch {
+    return { ok: false, papers: [], error: "Deep web search timed out." };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function deduplicate(all: RawPaper[]): RawPaper[] {
   const byDoi = new Map<string, RawPaper>();
   const byTitle = new Map<string, RawPaper>();
@@ -517,8 +727,10 @@ export async function POST(req: NextRequest) {
     const dateFrom = typeof body.dateFrom === "string" && body.dateFrom ? body.dateFrom : undefined;
     const dateTo = typeof body.dateTo === "string" && body.dateTo ? body.dateTo : undefined;
     const oaOnly = body.accessFilter === "open_only";
+    const deepResearch = Boolean(body.deepResearch);
     const primaryQuery = queries[0];
     const secondaryQuery = queries[1] || queries[0];
+    const tertiaryQuery = queries[2] || secondaryQuery;
 
     const providerStatuses: Record<string, { name: string; ok: boolean; returned: number; error?: string }> = {};
     const collected: RawPaper[] = [];
@@ -581,6 +793,42 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (deepResearch) {
+      tasks.push(
+        (async () => {
+          const r = await searchArxiv(primaryQuery, 10);
+          collected.push(...r.papers);
+          providerStatuses.arxiv = { name: "arXiv (Deep Research)", ok: r.ok, returned: r.papers.length, error: r.error };
+        })(),
+        (async () => {
+          const r = await searchSemanticScholar(secondaryQuery, 10, dateFrom, dateTo, oaOnly);
+          collected.push(...r.papers);
+          providerStatuses.semantic_scholar = {
+            name: "Semantic Scholar (Deep Research)",
+            ok: r.ok,
+            returned: r.papers.length,
+            error: r.error,
+          };
+        })(),
+        (async () => {
+          const [w1, w2] = await Promise.all([
+            searchDeepWebPapers(primaryQuery, 8),
+            tertiaryQuery !== primaryQuery
+              ? searchDeepWebPapers(tertiaryQuery, 6)
+              : Promise.resolve({ ok: true, papers: [] }),
+          ]);
+          const ps = [...w1.papers, ...w2.papers];
+          collected.push(...ps);
+          providerStatuses.deep_web = {
+            name: "Deep Web Research",
+            ok: w1.ok || w2.ok,
+            returned: ps.length,
+            error: w1.error,
+          };
+        })()
+      );
+    }
+
     await Promise.all(tasks);
 
     const merged = deduplicate(collected)
@@ -600,7 +848,7 @@ export async function POST(req: NextRequest) {
       rawCount: collected.length,
       deduplicatedCount: merged.length,
       providerStatuses,
-      papers: merged.slice(0, 28),
+      papers: merged.slice(0, deepResearch ? 42 : 28),
     });
   } catch (err: any) {
     return NextResponse.json(

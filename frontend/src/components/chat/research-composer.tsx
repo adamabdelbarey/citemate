@@ -15,6 +15,7 @@ import {
   FileText,
   FolderKanban,
   FolderPlus,
+  Globe,
   KeyRound,
   Loader2,
   Lock,
@@ -711,6 +712,28 @@ export function ResearchComposer({
                 <span className="whitespace-nowrap">{activeProjectName}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() =>
+                onChangeConfig({ ...config, deepResearch: !config.deepResearch })
+              }
+              title={
+                config.deepResearch
+                  ? "Deep Research ON — searches the broader internet, arXiv, Semantic Scholar & all academic databases"
+                  : "Enable Deep Research to search the broader web + arXiv + Semantic Scholar + all databases"
+              }
+              aria-pressed={Boolean(config.deepResearch)}
+              className={cn(
+                "inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[11.5px] font-medium transition-all cursor-pointer whitespace-nowrap shrink-0",
+                config.deepResearch
+                  ? "border-[#1A8BFF] bg-[var(--accent-soft)] text-[#1A8BFF] shadow-[0_0_16px_-4px_rgba(26,139,255,0.55)]"
+                  : "border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
+              )}
+            >
+              <Globe className="h-3 w-3 shrink-0" strokeWidth={1.8} />
+              <span className="whitespace-nowrap">Deep Research</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
