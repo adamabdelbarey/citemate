@@ -8,6 +8,68 @@ export interface ExtractedFileResult {
   fullText: string;
   charCount: number;
   chunks: string[];
+  isImage?: boolean;
+  imageBase64?: string;
+  imageDataUrl?: string;
+}
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
+
+async function readImageForVision(file: File): Promise<ExtractedFileResult> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error(`Could not read image ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+
+  // Resize/compress large images via canvas so Gemini Vision gets crisp quality fast
+  let finalDataUrl = rawDataUrl;
+  let finalMime = file.type || "image/jpeg";
+  try {
+    if (typeof document !== "undefined" && typeof Image !== "undefined") {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Image decode failed"));
+        el.src = rawDataUrl;
+      });
+      const maxDim = 1600;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const targetW = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+      const targetH = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+      if (scale < 1 || file.size > 900_000) {
+        const canvas = document.createElement("canvas");
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          finalMime = file.type === "image/png" && file.size < 1_500_000 ? "image/png" : "image/jpeg";
+          finalDataUrl = canvas.toDataURL(finalMime, 0.86);
+        }
+      }
+    }
+  } catch {
+    // Keep original data URL if canvas resize is unavailable
+  }
+
+  const commaIdx = finalDataUrl.indexOf(",");
+  const base64 = commaIdx >= 0 ? finalDataUrl.slice(commaIdx + 1) : finalDataUrl;
+  const fullText = `[Attached image: ${file.name}]`;
+
+  return {
+    name: file.name,
+    mimeType: finalMime,
+    sizeBytes: file.size,
+    pageCount: 1,
+    fullText,
+    charCount: fullText.length,
+    chunks: [fullText],
+    isImage: true,
+    imageBase64: base64,
+    imageDataUrl: finalDataUrl,
+  };
 }
 
 // Keep each Firestore chunk well below the 1 MiB document size limit
@@ -94,6 +156,11 @@ export async function extractFullPdfFromBytes(bytes: ArrayBuffer | Uint8Array): 
 export async function readFullUploadedFile(file: File): Promise<ExtractedFileResult> {
   const name = file.name;
   const lower = name.toLowerCase();
+
+  if (file.type.startsWith("image/") || IMAGE_EXT_RE.test(lower)) {
+    return readImageForVision(file);
+  }
+
   let fullText = "";
   let pageCount: number | null = null;
 
@@ -120,7 +187,7 @@ export async function readFullUploadedFile(file: File): Promise<ExtractedFileRes
     fullText = (await file.text()).trim();
   } else {
     throw new Error(
-      `Unsupported file format (${name}). Upload PDF, DOCX, TXT, MD, CSV, or JSON.`
+      `Unsupported file format (${name}). Upload PDF, DOCX, TXT, MD, CSV, JSON, or images (PNG, JPG, WebP, GIF).`
     );
   }
 

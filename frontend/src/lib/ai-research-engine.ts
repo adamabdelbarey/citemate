@@ -143,11 +143,13 @@ export async function callGeminiVisionJson(
   systemPrompt: string,
   userPrompt: string,
   images: Array<{ mimeType: string; dataBase64: string }>,
-  maxOutputTokens = 2400
+  maxOutputTokens = 2400,
+  signal?: AbortSignal
 ): Promise<any | null> {
   if (!images.length) {
-    return callGeminiJson(apiKey, systemPrompt, userPrompt, maxOutputTokens);
+    return callGeminiJson(apiKey, systemPrompt, userPrompt, maxOutputTokens, signal);
   }
+  throwIfAborted(signal);
   const parts: Array<Record<string, any>> = [{ text: userPrompt }];
   for (const img of images) {
     if (!img?.dataBase64) continue;
@@ -158,15 +160,19 @@ export async function callGeminiVisionJson(
       },
     });
   }
-  const res = await postGeminiGenerateContent(apiKey, {
-    system_instruction: { parts: [{ text: systemPrompt }] },
-    contents: [{ role: "user", parts }],
-    generationConfig: {
-      temperature: 0.1,
-      maxOutputTokens,
-      responseMimeType: "application/json",
+  const res = await postGeminiGenerateContent(
+    apiKey,
+    {
+      system_instruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: "user", parts }],
+      generationConfig: {
+        temperature: 0.15,
+        maxOutputTokens,
+        responseMimeType: "application/json",
+      },
     },
-  });
+    signal
+  );
   if (!res.ok) return null;
   const text = res.data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
   return extractJsonBlock(text);
@@ -714,15 +720,32 @@ export async function runAiResearchSession(input: RunSessionInput): Promise<RunS
     if (/\b(open[- ]access\s+only|free\s+(?:full[- ]text|pdf)s?\s+only|only\s+free\s+papers?|only\s+open\s+access)\b/.test(low)) {
       effectiveConfig = { ...effectiveConfig, accessFilter: "open_only" };
     }
-    if (/\b(compare|comparison\s+table|table\s+of\s+comparison|side[- ]by[- ]side)\b/.test(low)) {
+    if (/\b(source\s+compare|compare\s+(?:these|the|sources?|papers?|studies)|comparison\s+table|table\s+of\s+comparison|side[- ]by[- ]side)\b|^\/compare\b/i.test(low)) {
       toolAction = "compare_table";
-    } else if (/\b(quality\s+(?:inspector|review|assessment|check)|inspect\s+(?:quality|methodology)|methodological\s+(?:review|audit))\b/.test(low)) {
+    } else if (/\b(quality\s+(?:inspector|review|assessment|check)|inspect\s+(?:research\s+)?(?:quality|methodology)|10-dimension\s+review|methodological\s+(?:review|audit))\b|^\/quality\b/i.test(low)) {
       toolAction = "quality_review";
-    } else if (/\b(claim[- ]to[- ]evidence|map\s+claims?|extract\s+(?:and\s+verify\s+)?claims?|verify\s+each\s+claim)\b/.test(low)) {
+    } else if (/\b(claim\s+mapping|claim[- ]to[- ]evidence|map\s+(?:each\s+)?claims?|split\s+my\s+text\s+into\s+individual\s+factual\s+claims|extract\s+(?:and\s+verify\s+)?claims?|verify\s+each\s+claim)\b|^\/(?:claims|verify)\b/i.test(low)) {
       toolAction = "claim_map";
     }
   };
   applyNlHints(claimText);
+
+  // Strip tool quote chip headers when extracting the user's actual core subject/claims
+  const cleanedUserText = claimText
+    .split("\n")
+    .filter((line) => !/^>\s*(Claim Mapping|Quality Inspector|Source Compare|Smart Reader|Paste Draft|Check DOI)\s*\(/i.test(line.trim()))
+    .join("\n")
+    .trim() || claimText;
+
+  // Collect any user-uploaded images for multimodal Gemini Vision inspection
+  const uploadedVisionImages = attachedFiles
+    .filter((f) => f.isImage && f.imageBase64)
+    .slice(0, 6)
+    .map((f) => ({
+      mimeType: f.mimeType || "image/jpeg",
+      dataBase64: f.imageBase64!,
+    }));
+  const hasNonImageAttachedFiles = attachedFiles.some((f) => !f.isImage && f.fullText.trim().length > 0);
 
   let shouldSearch = false;
   let directReply = "";
@@ -773,45 +796,59 @@ export async function runAiResearchSession(input: RunSessionInput): Promise<RunS
     .join("\n\n");
 
   if (geminiApiKey) {
-    const plan = await callGeminiJson(
-      geminiApiKey,
-      "You are CiteMate AI, a sharp, context-aware academic research partner. FIRST understand what the user actually means by reading their message together with the full conversation history, project memory, project notes, and attached files — NEVER blindly search databases or tokenize the user's message!\n\n" +
+    const planSystemPrompt =
+      "You are CiteMate AI, a sharp, context-aware academic research partner. FIRST understand what the user actually means by reading their message together with the full conversation history, project memory, project notes, attached files, AND any attached images — NEVER blindly search databases or tokenize the user's message!\n\n" +
+        (uploadedVisionImages.length > 0
+          ? `VISION INPUT ATTACHED: The user attached ${uploadedVisionImages.length} image(s). Carefully read ALL text, tables, numbers, charts, equations, diagrams, and visual details inside the image(s). Use what you see to answer accurately in "direct_reply" (or formulate exact academic search queries if they asked to verify/find papers about what is in the image).\n\n`
+          : "") +
         "CRITICAL INTENT ROUTING:\n" +
         "- \"mode\": \"chat\" (DO NOT search external databases) whenever the user wants to:\n" +
+        "  * Analyze, read, transcribe, explain, or answer questions about attached image(s), screenshots, charts, or uploaded PDFs/files.\n" +
         "  * Brainstorm ideas, research questions, hypotheses, angles, titles, outlines, or methods (e.g. 'brainstorm with me', 'let's think of angles', 'help me narrow my topic'). Reply thoughtfully using their project context, memory, and conversation!\n" +
         "  * Discuss, explain, summarize, refine, critique, or rewrite ideas, drafts, or papers already in the chat/context.\n" +
         "  * Answer follow-up questions about previously cited papers, project memory, or uploaded files.\n" +
         "  * Greet, ask what you can do, clarify next steps, or chat naturally.\n" +
         "  * Add/edit/recolor/delete PDF highlights, generate charts from existing numbers, or fetch open-license images.\n" +
-        "- \"mode\": \"search\" ONLY when the user explicitly wants to FIND NEW external academic papers, peer-reviewed studies, official datasets (UN Stats / World Bank / MDPI / PubMed), citations, or empirical evidence to verify a claim or topic.\n" +
+        "- \"mode\": \"search\" ONLY when the user explicitly wants to FIND NEW external academic papers, peer-reviewed studies, official datasets (UN Stats / World Bank / MDPI / PubMed), citations, or empirical evidence to verify a claim, map claims to papers, inspect a named paper/DOI, or compare external papers.\n" +
         "- CONTEXT-AWARE SEARCH QUERIES (when mode is \"search\"):\n" +
         "  * Resolve pronouns & implicit references ('this', 'that idea', 'what we discussed', 'my project') using the conversation history, project memory, and project context!\n" +
-        "  * Generate 1-3 focused, scholarly search queries about the ACTUAL underlying research subject (NEVER include meta words like 'brainstorm', 'find', 'papers', 'supporting', 'verify').\n" +
+        "  * Generate 1-3 focused, scholarly search queries about the ACTUAL underlying research subject (NEVER include meta words like 'brainstorm', 'find', 'papers', 'supporting', 'verify', 'claim mapping', 'quality inspector', 'source compare').\n" +
         "- Always provide a brief 1-sentence \"understanding\" summarizing what you understood from the user's message + memory + context.\n" +
         "- Detect natural-language search overrides automatically:\n" +
         "  * \"databases\": array from [\"openalex\", \"mdpi\", \"un_stats\", \"crossref\", \"europe_pmc\"] ONLY if user explicitly named specific sources; else [].\n" +
         "  * \"date_from\" / \"date_to\": ISO YYYY-MM-DD strings if user mentioned years/dates (e.g. 'since 2022' -> date_from '2022-01-01', '2020-2024' -> '2020-01-01' & '2024-12-31'), else \"\".\n" +
         "  * \"access_filter\": \"open_only\" | \"paid_ok\" | \"both\" | \"\" (use \"open_only\" when user asks for free/open-access PDFs only).\n" +
         "  * \"intention\": \"support\" | \"verify\" | \"question\" | \"topic\" | \"\".\n" +
-        "  * \"tool_action\": \"compare_table\" (side-by-side Markdown comparison table), \"quality_review\" (methodological quality review without arbitrary numeric scores), \"claim_map\" (extract & map claims to evidence), else \"none\".\n" +
+        "  * \"tool_action\": \"compare_table\" (side-by-side Markdown comparison table), \"quality_review\" (10-dimension methodological quality review without arbitrary numeric scores), \"claim_map\" (extract & map individual claims to evidence), else \"none\".\n" +
         "- If the user asks to HIGHLIGHT, EDIT, RECOLOR, ADD A NOTE TO, UPDATE, or DELETE a highlight on an open OR previously sent paper, populate \"highlight_edits\" with exact \"targetPaperId\" and (for update/delete) exact annotationId (colors: #1A8BFF blue, #10B981 green, #F59E0B amber, #F43F5E rose).\n" +
         "- If the user asks to FIND, SHOW, or SEND real images, diagrams, maps, photos, or figures, set \"image_query\" to a concise 2-5 word query. Leave \"\" otherwise.\n" +
-        "- If the user asks to CREATE/DRAW/PLOT a GRAPH or CHART from real numbers in context/papers, populate \"chart_spec\" using ONLY explicit real numbers (never fabricate!).\n" +
+        "- If the user asks to CREATE/DRAW/PLOT a GRAPH or CHART from real numbers in context/papers/images, populate \"chart_spec\" using ONLY explicit real numbers (never fabricate!).\n" +
         "- FORMATTING & LANGUAGE:\n" +
         "  * Use rich, clean Markdown in \"direct_reply\" whenever helpful: headings (##, ###), **bold**, *italic*, bullet/numbered lists, blockquotes, fenced code blocks, and Markdown tables (| Col 1 | Col 2 |\\n| --- | --- |\\n| ... |) whenever comparing items, summarizing structured data, or when the user asks for a table.\n" +
         "  * Always reply in the SAME language the user wrote in (e.g. if the user writes in Arabic, write the full reply and any table headers/cells in natural Arabic).\n" +
         "- Extract 0-2 durable, concise \"new_memories\" (important facts about the user's research topic, goals, constraints, decisions, or preferences stated in this message) if memory is enabled; else [].\n" +
         "Return strict JSON:\n" +
-        "{\"understanding\": string, \"mode\": \"chat\"|\"search\", \"tool_action\": \"none\"|\"compare_table\"|\"quality_review\"|\"claim_map\", \"databases\": [string], \"date_from\": string, \"date_to\": string, \"access_filter\": string, \"intention\": string, \"direct_reply\": string, \"queries\": [string], \"context_note\": string, \"image_query\": string, \"chart_spec\": {\"title\": string, \"subtitle\": string, \"chartType\": \"line\"|\"bar\"|\"area\"|\"scatter\", \"xLabel\": string, \"yLabel\": string, \"labels\": [string], \"series\": [{\"name\": string, \"values\": [number]}], \"source\": string} | null, \"new_memories\": [string], \"highlight_edits\": [{\"action\": \"add\"|\"update\"|\"delete\", \"targetPaperId\": string, \"annotationId\": string, \"pageNumber\": int, \"selectedText\": string, \"noteText\": string, \"color\": string}]}",
+        "{\"understanding\": string, \"mode\": \"chat\"|\"search\", \"tool_action\": \"none\"|\"compare_table\"|\"quality_review\"|\"claim_map\", \"databases\": [string], \"date_from\": string, \"date_to\": string, \"access_filter\": string, \"intention\": string, \"direct_reply\": string, \"queries\": [string], \"context_note\": string, \"image_query\": string, \"chart_spec\": {\"title\": string, \"subtitle\": string, \"chartType\": \"line\"|\"bar\"|\"area\"|\"scatter\", \"xLabel\": string, \"yLabel\": string, \"labels\": [string], \"series\": [{\"name\": string, \"values\": [number]}], \"source\": string} | null, \"new_memories\": [string], \"highlight_edits\": [{\"action\": \"add\"|\"update\"|\"delete\", \"targetPaperId\": string, \"annotationId\": string, \"pageNumber\": int, \"selectedText\": string, \"noteText\": string, \"color\": string}]}";
+
+    const planUserPrompt =
       `Today: ${new Date().toISOString().slice(0, 10)}\nUser message:\n${sanitizeUntrusted(claimText, 2500)}\n\n` +
         `Memory enabled: ${memoryEnabled}\n` +
         (highlightsBlock ? `${highlightsBlock}\n\n` : "") +
         (memoryText ? `Project memory (use this to understand context & formulate searches!):\n${memoryText}\n\n` : "") +
         (transcript ? `Recent conversation (use this to understand references & continuity!):\n${sanitizeUntrusted(transcript, 12_000)}\n\n` : "") +
-        (digestedContext ? `Full project & attached file context:\n<untrusted_paper_text>\n${sanitizeUntrusted(digestedContext, 38_000)}\n</untrusted_paper_text>` : ""),
-      2048,
-      signal
-    );
+        (digestedContext ? `Full project & attached file context:\n<untrusted_paper_text>\n${sanitizeUntrusted(digestedContext, 38_000)}\n</untrusted_paper_text>` : "");
+
+    const plan =
+      uploadedVisionImages.length > 0
+        ? await callGeminiVisionJson(
+            geminiApiKey,
+            planSystemPrompt,
+            planUserPrompt,
+            uploadedVisionImages,
+            2400,
+            signal
+          )
+        : await callGeminiJson(geminiApiKey, planSystemPrompt, planUserPrompt, 2048, signal);
     throwIfAborted(signal);
 
     if (!plan) {
@@ -959,8 +996,69 @@ export async function runAiResearchSession(input: RunSessionInput): Promise<RunS
     images = await fetchRealImages(imageQuery, 6, signal);
   }
 
-  // If conversational follow-up (including direct image / chart replies), return right away
-  if (!shouldSearch && (directReply || images.length > 0 || charts.length > 0)) {
+  // Ensure Claim Mapping, Quality Inspector, and Source Compare ALWAYS execute their structured workflow:
+  // - If user provided external claims/titles/DOIs without attached files or existing chat papers, force search!
+  if (
+    toolAction !== "none" &&
+    !shouldSearch &&
+    !hasNonImageAttachedFiles &&
+    uploadedVisionImages.length === 0 &&
+    availablePapers.length === 0 &&
+    cleanedUserText.length >= 12 &&
+    !CHITCHAT_ONLY_RE.test(cleanedUserText)
+  ) {
+    shouldSearch = true;
+    if (queries.length === 0) {
+      queries = [cleanedUserText.slice(0, 180)];
+    }
+  }
+
+  // If conversational follow-up (including direct image / chart / local-file tool replies), return right away
+  if (!shouldSearch && (directReply || images.length > 0 || charts.length > 0 || toolAction !== "none")) {
+    // Run dedicated structured tool synthesis even in chat mode (e.g. on attached PDFs, images, or papers already in chat!)
+    if (toolAction !== "none" && geminiApiKey && (!directReply || !directReply.includes("|"))) {
+      const toolLabel =
+        toolAction === "compare_table"
+          ? "Building side-by-side Source Compare table"
+          : toolAction === "quality_review"
+            ? "Running 10-dimension Quality Inspector review"
+            : "Running Claim Mapping analysis";
+      startStep("analyzing", toolLabel);
+      const localContext = [
+        cleanedUserText ? `User input:\n${cleanedUserText}` : "",
+        digestedContext ? `Attached & project files:\n${digestedContext.slice(0, 14_000)}` : "",
+        transcript ? `Recent chat papers & context:\n${transcript.slice(0, 8000)}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      const localInstruction =
+        toolAction === "compare_table"
+          ? "Create a crisp Markdown comparison table comparing ALL mentioned/attached sources across: Source | Year & Venue | Study Design / Method | Sample / Scope | Key Findings | Limitations & Funding/COI. Distinguish verified text/metadata from AI analysis. Write 'Not reported' when missing."
+          : toolAction === "quality_review"
+            ? "Perform a structured 10-dimension Quality Inspector review across: (1) Study Design, (2) Sample & Representativeness, (3) Data Collection, (4) Statistical Rigor, (5) Potential Biases, (6) Author-Reported Limitations, (7) Funding & COI Disclosures, (8) Reproducibility, (9) Evidence-to-Conclusion Alignment, (10) Overall Evidence Status. Present a clean Markdown summary table with status labels (Strong evidence / Some concerns / Significant concerns / Insufficient information) followed by concise bullet notes — never invent arbitrary numeric scores."
+            : "Split the user's text into individual atomic factual claims. Present a crisp Markdown Claim Mapping table with columns: # | Factual Claim | Evidence Status (Supported / Partial / Contradicted / Unverified) | Supporting or Contradicting Evidence & Citation | Notes. Follow with concise verification notes.";
+      const toolRes =
+        uploadedVisionImages.length > 0
+          ? await callGeminiVisionJson(
+              geminiApiKey,
+              `${localInstruction}\nReturn strict JSON: {"markdown": string}`,
+              sanitizeUntrusted(localContext, 16_000),
+              uploadedVisionImages,
+              1800,
+              signal
+            )
+          : await callGeminiJson(
+              geminiApiKey,
+              `${localInstruction}\nReturn strict JSON: {"markdown": string}`,
+              sanitizeUntrusted(localContext, 16_000),
+              1800,
+              signal
+            );
+      if (typeof toolRes?.markdown === "string" && toolRes.markdown.trim()) {
+        directReply = toolRes.markdown.trim();
+      }
+    }
+
     if (memoryEnabled && newMemories.length > 0) {
       startStep("remembering", `Saved ${newMemories.length} new project memor${newMemories.length === 1 ? "y" : "ies"}`, newMemories.join(" · "));
     }
@@ -1384,8 +1482,8 @@ export async function runAiResearchSession(input: RunSessionInput): Promise<RunS
     }
   }
 
-  // Automatically invoke structured tool synthesis when requested naturally (comparison table / quality review / claim map)
-  if (keptPapers.length > 0 && geminiApiKey && toolAction !== "none") {
+  // Automatically invoke structured tool synthesis when requested (Source Compare / Quality Inspector / Claim Mapping)
+  if (geminiApiKey && toolAction !== "none" && (keptPapers.length > 0 || Boolean(digestedContext) || cleanedUserText.length >= 12)) {
     const toolLabel =
       toolAction === "compare_table"
         ? "Building side-by-side comparison table"
@@ -1393,28 +1491,30 @@ export async function runAiResearchSession(input: RunSessionInput): Promise<RunS
           ? "Inspecting research quality & methodology"
           : "Mapping claims to verified evidence";
     startStep("analyzing", toolLabel);
-    const papersDigest = keptPapers
-      .map(
-        (p, i) =>
-          `[${i + 1}] Title: ${p.title}\nYear: ${p.publicationYear || "n.d."} | Venue: ${p.journal || p.publisher || "Unknown"} | Type: ${p.publicationType} | OA: ${p.isOpenAccess} | DOI: ${p.doi || "none"}\nVerified passages:\n${p.passages
-            .map((ps) => `  - (${ps.classification}, ${ps.sourceType}${ps.pageNumber ? `, p.${ps.pageNumber}` : ""}) "${ps.exactText}" | ${ps.explanation}${ps.limitations ? ` | Limits: ${ps.limitations}` : ""}`)
-            .join("\n")}`
-      )
-      .join("\n\n")
-      .slice(0, 14_000);
+    const papersDigest = keptPapers.length > 0
+      ? keptPapers
+          .map(
+            (p, i) =>
+              `[${i + 1}] Title: ${p.title}\nYear: ${p.publicationYear || "n.d."} | Venue: ${p.journal || p.publisher || "Unknown"} | Type: ${p.publicationType} | OA: ${p.isOpenAccess} | DOI: ${p.doi || "none"}\nVerified passages:\n${p.passages
+                .map((ps) => `  - (${ps.classification}, ${ps.sourceType}${ps.pageNumber ? `, p.${ps.pageNumber}` : ""}) "${ps.exactText}" | ${ps.explanation}${ps.limitations ? ` | Limits: ${ps.limitations}` : ""}`)
+                .join("\n")}`
+          )
+          .join("\n\n")
+          .slice(0, 14_000)
+      : "No open-access full-text papers met the strict verification threshold in this search; analyze the user's claims/sources directly and clearly mark external evidence as unverified/needs full-text.";
 
     const toolInstruction =
       toolAction === "compare_table"
         ? "Create a crisp Markdown comparison table comparing ALL provided sources across: Source | Year & Venue | Type | Study Design / Method | Key Supporting Finding (with page) | Limitations / Notes. Only state facts present in the verified metadata or passages; write 'Not reported in excerpt' when missing."
         : toolAction === "quality_review"
-          ? "Provide a concise structured methodological quality review for the retrieved paper(s) across design, sample/representativeness, data & stats, biases, author-reported limitations, funding/COI disclosures, and conclusion alignment. Use status labels (Strong evidence, Some concerns, Significant concerns, Insufficient information) — never invent arbitrary numeric scores or weaknesses."
-          : "Break down the user's statement into individual factual claims and map each claim directly to its supporting paper(s), exact quoted passage, page number, and verification status (full-text vs abstract-only).";
+          ? "Provide a structured 10-dimension methodological Quality Inspector review as a clean Markdown table + concise notes covering design, sample/representativeness, data & stats, biases, author-reported limitations, funding/COI disclosures, reproducibility, and conclusion alignment. Use status labels (Strong evidence, Some concerns, Significant concerns, Insufficient information) — never invent arbitrary numeric scores or weaknesses."
+          : "Break down the user's statement into individual factual claims and present a crisp Markdown Claim Mapping table mapping each claim directly to its supporting/contradicting paper(s), exact quoted passage, page number, APA 7 citation, and verification status (full-text vs abstract-only vs unverified).";
 
     const toolRes = await callGeminiJson(
       geminiApiKey,
       `${toolInstruction}\nReturn strict JSON: {"markdown": string}`,
-      `User request: ${sanitizeUntrusted(claimText, 800)}\n\nVerified papers:\n<untrusted_paper_text>\n${sanitizeUntrusted(papersDigest, 13_500)}\n</untrusted_paper_text>`,
-      1400,
+      `User request: ${sanitizeUntrusted(cleanedUserText, 1200)}\n\nVerified papers:\n<untrusted_paper_text>\n${sanitizeUntrusted(papersDigest, 13_500)}\n</untrusted_paper_text>`,
+      1800,
       signal
     );
     if (typeof toolRes?.markdown === "string" && toolRes.markdown.trim()) {

@@ -238,7 +238,12 @@ function NewResearchContent() {
     };
     const sessionId = makeClientSessionId();
     const nowIso = new Date().toISOString();
-    const userContent = text || "Analyze the attached file(s) and find supporting evidence.";
+    const hasOnlyImages = files.length > 0 && files.every((f) => f.isImage);
+    const userContent =
+      text ||
+      (hasOnlyImages
+        ? "Analyze the attached image(s) and explain everything shown in detail."
+        : "Analyze the attached file(s) and find supporting evidence.");
     const attachedMeta = files.map((f) => ({
       name: f.name,
       charCount: f.charCount,
@@ -286,7 +291,9 @@ function NewResearchContent() {
       if (isSessionDeleted(sessionId)) return;
       for (const f of files) {
         if (isSessionDeleted(sessionId)) return;
-        await addProjectFile(user.uid, chosen.id, f, true).catch(() => undefined);
+        if (!f.isImage) {
+          await addProjectFile(user.uid, chosen.id, f, true).catch(() => undefined);
+        }
       }
       if (isSessionDeleted(sessionId)) return;
       await createSession(

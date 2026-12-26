@@ -20,8 +20,10 @@ import {
   FolderPlus,
   Globe,
   Heading2,
+  ImagePlus,
   Italic,
   KeyRound,
+  Languages,
   List,
   Loader2,
   Lock,
@@ -31,6 +33,8 @@ import {
   Paperclip,
   Pencil,
   Quote,
+  Scale,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -75,6 +79,89 @@ export const OUTPUT_OPTIONS = [
   { id: "in_text_citations", label: "In-text citations" },
   { id: "apa7_references", label: "APA 7 references" },
   { id: "other_citations", label: "IEEE, MLA, Chicago, Harvard" },
+];
+
+export interface SlashCommandSpec {
+  cmd: string;
+  label: string;
+  desc: string;
+  kind: "quote" | "prefix" | "toggle_deep";
+  quote?: { label: string; meta: string; text: string };
+  prefix?: string;
+}
+
+const SLASH_COMMANDS: SlashCommandSpec[] = [
+  {
+    cmd: "/compare",
+    label: "Source Compare",
+    desc: "Build a side-by-side Markdown comparison table of sources",
+    kind: "quote",
+    quote: {
+      label: "Source Compare",
+      meta: "Side-by-side",
+      text: "Compare these academic sources across methodology, sample size, limitations, funding, and retraction/correction status — distinguishing verified metadata from AI analysis.",
+    },
+  },
+  {
+    cmd: "/verify",
+    label: "Verify Claim",
+    desc: "Strictly verify a claim and trace exact supporting quotes",
+    kind: "quote",
+    quote: {
+      label: "Claim Mapping",
+      meta: "Claim → Evidence",
+      text: "Split my text into individual factual claims and map each claim to supporting and contradicting passages with APA 7 citations.",
+    },
+  },
+  {
+    cmd: "/claims",
+    label: "Claim Mapping",
+    desc: "Split text into atomic claims & map each to verified evidence",
+    kind: "quote",
+    quote: {
+      label: "Claim Mapping",
+      meta: "Claim → Evidence",
+      text: "Split my text into individual factual claims and map each claim to supporting and contradicting passages with APA 7 citations.",
+    },
+  },
+  {
+    cmd: "/quality",
+    label: "Quality Inspector",
+    desc: "10-dimension methodological quality review (no arbitrary score)",
+    kind: "quote",
+    quote: {
+      label: "Quality Inspector",
+      meta: "10-dimension review",
+      text: "Inspect research quality across methodology, design, sample size, data collection, statistics, biases, limitations, funding/COI, reproducibility, and conclusions (no arbitrary score).",
+    },
+  },
+  {
+    cmd: "/cite",
+    label: "Format Citations",
+    desc: "Generate verified APA 7, IEEE, MLA, Chicago & Harvard citations",
+    kind: "prefix",
+    prefix: "Find verified bibliographic metadata and format full citations (APA 7, IEEE, MLA, Chicago, Harvard) for: ",
+  },
+  {
+    cmd: "/arabic",
+    label: "Answer in Arabic (RTL)",
+    desc: "Respond and format tables cleanly in Arabic right-to-left",
+    kind: "prefix",
+    prefix: "أجب باللغة العربية الفصحى وبشكل منسق مع جداول Markdown عند الحاجة: ",
+  },
+  {
+    cmd: "/table",
+    label: "Markdown Table",
+    desc: "Structure the answer as a clean Markdown comparison table",
+    kind: "prefix",
+    prefix: "Organize the answer into a clear Markdown table comparing key details: ",
+  },
+  {
+    cmd: "/deep",
+    label: "Toggle Deep Research",
+    desc: "Search the broader web, arXiv, Semantic Scholar & all databases",
+    kind: "toggle_deep",
+  },
 ];
 
 export interface ComposerQuoteChip {
@@ -142,6 +229,7 @@ export function ResearchComposer({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const imageRef = useRef<HTMLInputElement | null>(null);
 
   const { user } = useAuth();
   const [text, setText] = useState(initialText);
@@ -154,6 +242,51 @@ export function ResearchComposer({
   const [error, setError] = useState<string | null>(null);
   const [showFormatBar, setShowFormatBar] = useState(false);
   const [previewMarkdown, setPreviewMarkdown] = useState(false);
+  const [slashIndex, setSlashIndex] = useState(0);
+
+  const slashQuery = text.startsWith("/") && !text.includes(" ") && !text.includes("\n")
+    ? text.toLowerCase()
+    : null;
+  const matchingSlashCommands = slashQuery
+    ? SLASH_COMMANDS.filter(
+        (c) =>
+          c.cmd.startsWith(slashQuery) ||
+          c.label.toLowerCase().includes(slashQuery.slice(1))
+      )
+    : [];
+  const showSlashMenu = slashQuery !== null && matchingSlashCommands.length > 0;
+
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [slashQuery]);
+
+  const executeSlashCommand = (spec: SlashCommandSpec) => {
+    if (spec.kind === "toggle_deep") {
+      onChangeConfig({ ...config, deepResearch: !config.deepResearch });
+      setText("");
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return;
+    }
+    if (spec.kind === "quote" && spec.quote) {
+      setQuotes((prev) => [
+        ...prev.slice(-3),
+        { id: Date.now() + Math.floor(Math.random() * 1000), ...spec.quote! },
+      ]);
+      setText("");
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return;
+    }
+    if (spec.kind === "prefix" && spec.prefix) {
+      setText(spec.prefix);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(spec.prefix!.length, spec.prefix!.length);
+        }
+      });
+    }
+  };
 
   const recognitionRef = useRef<any>(null);
   const wantListeningRef = useRef(false);
@@ -536,13 +669,14 @@ export function ResearchComposer({
     el.style.height = `${Math.min(Math.max(el.scrollHeight, minH), 240)}px`;
   }, [text, compact]);
 
-  const handleAttach = async (fileList: FileList | null) => {
-    if (!fileList?.length) return;
+  const handleAttach = async (fileList: FileList | File[] | null) => {
+    const arr = fileList ? Array.from(fileList) : [];
+    if (!arr.length) return;
     setError(null);
     setReadingFiles(true);
     try {
       const next: ExtractedFileResult[] = [];
-      for (const f of Array.from(fileList)) {
+      for (const f of arr) {
         next.push(await readFullUploadedFile(f));
       }
       setFiles((prev) => [...prev, ...next]);
@@ -551,6 +685,7 @@ export function ResearchComposer({
     } finally {
       setReadingFiles(false);
       if (fileRef.current) fileRef.current.value = "";
+      if (imageRef.current) imageRef.current.value = "";
     }
   };
 
@@ -627,6 +762,21 @@ export function ResearchComposer({
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    // Support pasting screenshots / images directly into the composer for Gemini Vision!
+    const items = Array.from(e.clipboardData?.items || []);
+    const pastedImages: File[] = [];
+    for (const item of items) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const f = item.getAsFile();
+        if (f) pastedImages.push(f);
+      }
+    }
+    if (pastedImages.length > 0) {
+      e.preventDefault();
+      handleAttach(pastedImages);
+      return;
+    }
+
     const html = e.clipboardData?.getData("text/html") || "";
     const plain = e.clipboardData?.getData("text/plain") || "";
     const mdTable = htmlTableToMarkdown(html) || tsvToMarkdownTable(plain);
@@ -735,12 +885,62 @@ export function ResearchComposer({
         </div>
       )}
 
-      <div className="citemate-composer-shell rounded-2xl focus-within:border-[#1A8BFF]/70 focus-within:ring-2 focus-within:ring-[#1A8BFF]/20 transition-all">
+      {/* Floating Slash Commands Popover */}
+      {showSlashMenu && (
+        <div className="absolute bottom-full left-0 right-0 mb-2 z-40 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)]/95 backdrop-blur-md shadow-2xl p-1.5 space-y-0.5 animate-fade-rise">
+          <div className="px-2.5 py-1 flex items-center justify-between text-[10.5px] font-medium text-[var(--text-muted)]">
+            <span>Slash commands</span>
+            <span className="font-mono">↑↓ · Enter / Tab</span>
+          </div>
+          {matchingSlashCommands.map((spec, idx) => {
+            const active = idx === slashIndex;
+            return (
+              <button
+                key={spec.cmd}
+                type="button"
+                onMouseEnter={() => setSlashIndex(idx)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  executeSlashCommand(spec);
+                }}
+                className={cn(
+                  "w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer",
+                  active
+                    ? "bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+                )}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="font-mono text-xs font-semibold text-[var(--accent-ink)] shrink-0">
+                    {spec.cmd}
+                  </span>
+                  <span className="text-xs font-medium text-[var(--text-primary)] truncate">
+                    {spec.label}
+                  </span>
+                </div>
+                <span className="hidden sm:inline text-[11px] text-[var(--text-muted)] truncate">
+                  {spec.desc}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="citemate-composer-shell rounded-2xl focus-within:border-[var(--accent)]/70 focus-within:ring-2 focus-within:ring-[var(--accent)]/20 transition-all">
         <input
           ref={fileRef}
           type="file"
           multiple
-          accept=".pdf,.docx,.txt,.md,.csv,.json"
+          accept=".pdf,.docx,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp,.gif"
+          className="hidden"
+          onChange={(e) => handleAttach(e.target.files)}
+        />
+        <input
+          ref={imageRef}
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/webp,image/gif"
           className="hidden"
           onChange={(e) => handleAttach(e.target.files)}
         />
@@ -887,6 +1087,31 @@ export function ResearchComposer({
               }}
               onPaste={handlePaste}
               onKeyDown={(e) => {
+                if (showSlashMenu) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setSlashIndex((i) => (i + 1) % matchingSlashCommands.length);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setSlashIndex(
+                      (i) => (i - 1 + matchingSlashCommands.length) % matchingSlashCommands.length
+                    );
+                    return;
+                  }
+                  if (e.key === "Enter" || e.key === "Tab") {
+                    e.preventDefault();
+                    const picked = matchingSlashCommands[slashIndex] || matchingSlashCommands[0];
+                    if (picked) executeSlashCommand(picked);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setText("");
+                    return;
+                  }
+                }
                 if ((e.ctrlKey || e.metaKey) && !e.altKey) {
                   const k = e.key.toLowerCase();
                   if (k === "b") {
@@ -924,29 +1149,59 @@ export function ResearchComposer({
           )}
         </div>
 
-        {/* Attached full files pills */}
+        {/* Attached full files & image thumbnails */}
         {files.length > 0 && (
-          <div className="mx-3 mb-2 flex flex-wrap gap-1.5">
-            {files.map((f, idx) => (
-              <span
-                key={`${f.name}-${idx}`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs"
-              >
-                <FileText className="h-3.5 w-3.5 text-[#5279F5] shrink-0" strokeWidth={1.5} />
-                <span className="max-w-[180px] truncate font-medium">{f.name}</span>
-                <span className="font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
-                  {(f.charCount / 1000).toFixed(1)}k
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
-                  className="text-[var(--text-muted)] hover:text-rose-600 cursor-pointer"
-                  aria-label="Remove file"
+          <div className="mx-3 mb-2 flex flex-wrap gap-2">
+            {files.map((f, idx) =>
+              f.isImage && f.imageDataUrl ? (
+                <div
+                  key={`${f.name}-${idx}`}
+                  className="relative group rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] p-1 flex items-center gap-2 pr-2.5"
                 >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={f.imageDataUrl}
+                    alt={f.name}
+                    className="h-11 w-11 rounded-lg object-cover border border-[var(--border)] shrink-0"
+                  />
+                  <div className="min-w-0 max-w-[140px]">
+                    <p className="text-[11px] font-medium text-[var(--text-primary)] truncate">
+                      {f.name}
+                    </p>
+                    <p className="text-[10px] font-mono text-[var(--accent-ink)]">
+                      Vision image
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
+                    className="text-[var(--text-muted)] hover:text-rose-600 cursor-pointer shrink-0"
+                    aria-label="Remove image"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <span
+                  key={`${f.name}-${idx}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs"
+                >
+                  <FileText className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" strokeWidth={1.5} />
+                  <span className="max-w-[180px] truncate font-medium">{f.name}</span>
+                  <span className="font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
+                    {(f.charCount / 1000).toFixed(1)}k
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
+                    className="text-[var(--text-muted)] hover:text-rose-600 cursor-pointer"
+                    aria-label="Remove file"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              )
+            )}
           </div>
         )}
 
@@ -995,7 +1250,7 @@ export function ResearchComposer({
               type="button"
               disabled={readingFiles}
               onClick={() => fileRef.current?.click()}
-              title="Attach full PDF, DOCX, TXT, MD, CSV, or JSON files"
+              title="Attach full PDF, DOCX, TXT, MD, CSV, JSON, or images"
               className="inline-flex items-center justify-center h-8 w-8 rounded-full border border-[var(--border-strong)] bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer disabled:opacity-50 transition-colors shrink-0"
               aria-label="Attach files"
             >
@@ -1004,6 +1259,17 @@ export function ResearchComposer({
               ) : (
                 <Paperclip className="h-3.5 w-3.5" strokeWidth={1.7} />
               )}
+            </button>
+
+            <button
+              type="button"
+              disabled={readingFiles}
+              onClick={() => imageRef.current?.click()}
+              title="Upload image for AI to see & analyze (or paste with Ctrl+V)"
+              className="inline-flex items-center justify-center h-8 w-8 rounded-full border border-[var(--border-strong)] bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer disabled:opacity-50 transition-colors shrink-0"
+              aria-label="Upload image"
+            >
+              <ImagePlus className="h-3.5 w-3.5" strokeWidth={1.7} />
             </button>
 
             <button

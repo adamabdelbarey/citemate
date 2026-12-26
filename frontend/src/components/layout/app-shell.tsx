@@ -13,6 +13,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Search,
   Settings,
   Sun,
   Trash2,
@@ -21,6 +22,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { BugReportModal } from "@/components/layout/bug-report-modal";
+import { CommandPalette } from "@/components/layout/command-palette";
 import { DesktopPwaInstallButton } from "@/components/layout/desktop-pwa-install";
 import { SettingsModal } from "@/components/layout/settings-modal";
 import { useAuth, useTheme } from "@/components/providers";
@@ -78,6 +80,7 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [bugReportOpen, setBugReportOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const touchStartXRef = useRef<number | null>(null);
 
   // Lock body scroll when mobile drawer is open
@@ -168,6 +171,28 @@ export function AppShell({
           <Plus className="h-4 w-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.6} />
           {!isSlim && <span>New chat</span>}
         </Link>
+        <button
+          type="button"
+          onClick={() => {
+            onNavigate?.();
+            setPaletteOpen(true);
+          }}
+          title="Command Palette (Ctrl+K)"
+          className={cn(
+            "flex items-center rounded-lg text-sm transition-colors cursor-pointer text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]/70 hover:text-[var(--text-primary)] border border-transparent",
+            isSlim ? "h-9 w-9 justify-center" : "justify-between h-9 px-2.5 w-full"
+          )}
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.6} />
+            {!isSlim && <span>Quick jump</span>}
+          </span>
+          {!isSlim && (
+            <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]">
+              Ctrl K
+            </kbd>
+          )}
+        </button>
         <Link
           href="/projects"
           onClick={onNavigate}
@@ -520,6 +545,12 @@ export function AppShell({
 
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <BugReportModal open={bugReportOpen} onClose={() => setBugReportOpen(false)} />
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenBugReport={() => setBugReportOpen(true)}
+      />
     </div>
   );
 }

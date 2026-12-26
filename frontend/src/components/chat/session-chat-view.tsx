@@ -992,7 +992,9 @@ export function SessionChatView({
 
     const persistP = (async () => {
       for (const af of nextItem.files) {
-        await addProjectFile(user.uid, session.projectId, af, true);
+        if (!af.isImage) {
+          await addProjectFile(user.uid, session.projectId, af, true);
+        }
       }
       await addSessionMessage(
         user.uid,
@@ -1036,7 +1038,12 @@ export function SessionChatView({
       return;
     }
 
-    const userContent = text || "Analyze the newly attached file(s) and find supporting evidence.";
+    const hasOnlyImages = files.length > 0 && files.every((f) => f.isImage);
+    const userContent =
+      text ||
+      (hasOnlyImages
+        ? "Analyze the attached image(s) and explain everything shown in detail."
+        : "Analyze the newly attached file(s) and find supporting evidence.");
     const attachedMeta = files.map((f) => ({
       name: f.name,
       charCount: f.charCount,
@@ -1066,7 +1073,9 @@ export function SessionChatView({
         await autoRunFirstTurn.persistPromise.catch(() => undefined);
       }
       for (const af of files) {
-        await addProjectFile(user.uid, session.projectId, af, true);
+        if (!af.isImage) {
+          await addProjectFile(user.uid, session.projectId, af, true);
+        }
       }
       await addSessionMessage(
         user.uid,
