@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft,
   ChevronRight,
@@ -13,23 +13,48 @@ import {
   Hand,
   Highlighter,
   Loader2,
+  MessageSquare,
+  MessageSquarePlus,
   MousePointer2,
   Sparkles,
+  TableProperties,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import type { ChatChartSpec } from "@/components/chat/chart-viewer";
+import {
+  AnnotationThreadRail,
+  PRESET_TAGS,
+  type ReviewParticipant,
+} from "@/components/reader/annotation-thread-rail";
+import { TableFigureExtractorDrawer } from "@/components/reader/table-figure-extractor-drawer";
+import {
+  FollowingPresenterBanner,
+  LiveCursorsOverlay,
+  StrictFollowLockShield,
+} from "@/components/remote/live-cursors-overlay";
 import { Button } from "@/components/ui/button";
+import type { RemotePresenceController } from "@/lib/collab-presence";
+import { getUserGeminiKey } from "@/lib/firestore-db";
 import { buildHighlightedPdfBlob, locatePassageCoordsInPdf } from "@/lib/pdf-highlight";
 import { applyTextLayerHighlights, loadPdfJs } from "@/lib/pdfjs-client";
 import type { NormalizedRect } from "@/lib/research/document-location-service";
 import { DocumentExtractionService } from "@/lib/research/document-extraction-service";
 import {
-  addPaperAnnotation,
+  addScopedAnnotation,
   cachePaperPages,
-  listPaperAnnotations,
   loadCachedPaperPages,
+  subscribeScopedAnnotations,
+  type AnnotationScope,
+  type PaperAnnotationDoc,
 } from "@/lib/research/research-store";
+import {
+  extractRegionVisualData,
+  renderPdfPageToBase64,
+  renderPdfRegionToBase64,
+  type RegionExtractionResult,
+} from "@/lib/research/visual-page-extractor";
 import { cn } from "@/lib/utils";
 
 export interface SmartPdfPanePaper {
@@ -101,6 +126,14 @@ export function SmartPdfPane({
   onClose,
   onDiscussInChat,
   onNotify,
+  annotationScope,
+  currentUserName,
+  currentUserPhoto,
+  participants,
+  presence,
+  onPageChange,
+  onInsertChartToChat,
+  onRequestGeminiKey,
 }: {
   uid: string;
   projectId: string;
@@ -108,8 +141,35 @@ export function SmartPdfPane({
   onClose: () => void;
   onDiscussInChat: (payload: { quote: string; pageNumber: number; paperTitle: string }) => void;
   onNotify: (msg: string, kind?: "ok" | "error") => void;
+  annotationScope?: AnnotationScope;
+  currentUserName?: string | null;
+  currentUserPhoto?: string | null;
+  participants?: ReviewParticipant[];
+  presence?: RemotePresenceController;
+  onPageChange?: (pageNumber: number, zoom: number) => void;
+  onInsertChartToChat?: (chart: ChatChartSpec) => void;
+  onRequestGeminiKey?: () => void;
 }) {
   const queryClient = useQueryClient();
+  const resolvedScope = useMemo<AnnotationScope>(
+    () => annotationScope || { mode: "project", uid, projectId },
+    [annotationScope, uid, projectId]
+  );
+  const effectiveUser = useMemo(
+    () => ({
+      uid,
+      name: currentUserName || "You",
+      photoURL: currentUserPhoto || null,
+    }),
+    [uid, currentUserName, currentUserPhoto]
+  );
+  const effectiveParticipants = useMemo<ReviewParticipant[]>(
+    () =>
+      participants && participants.length > 0
+        ? participants
+        : [{ uid, name: currentUserName || "You", photoURL: currentUserPhoto || null }],
+    [participants, uid, currentUserName, currentUserPhoto]
+  );
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -129,7 +189,31 @@ export function SmartPdfPane({
   const [pageNumber, setPageNumber] = useState(paper.initialPage || 1);
   const [numPages, setNumPages] = useState(0);
   const [scale, setScale] = useState(1.0);
-  const [toolMode, setToolMode] = useState<"select" | "pan">("select");
+  const [toolMode, setToolMode] = useState<"select" | "pan" | "extract">("select");
+  const [sideDrawer, setSideDrawer] = useState<"none" | "annotations" | "extractor">("none");
+  const [annotations, setAnnotations] = useState<PaperAnnotationDoc[]>([]);
+
+  // Inline comment composer state (opened from floating selection toolbar)
+  const [commentComposerOpen, setCommentComposerOpen] = useState(false);
+  const commentComposerOpenRef = useRef(false);
+  commentComposerOpenRef.current = commentComposerOpen;
+  const commentInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [commentDraft, setCommentDraft] = useState("");
+  const [commentTags, setCommentTags] = useState<string[]>([]);
+
+  const clearFloatingSelection = useCallback(() => {
+    setFloatingSel(null);
+    setCommentComposerOpen(false);
+    setCommentDraft("");
+    setCommentTags([]);
+  }, []);
+
+  // Region-crop extraction state
+  const [cropRect, setCropRect] = useState<{ nx0: number; ny0: number; nx1: number; ny1: number } | null>(null);
+  const cropStartRef = useRef<{ nx: number; ny: number } | null>(null);
+  const [extractingVisual, setExtractingVisual] = useState(false);
+  const [extractResult, setExtractResult] = useState<RegionExtractionResult | null>(null);
+  const [extractError, setExtractError] = useState<string | null>(null);
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -151,16 +235,60 @@ export function SmartPdfPane({
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [hasPdfBytes, setHasPdfBytes] = useState(false);
 
-  const { data: annotations } = useQuery({
-    queryKey: ["paper-annotations", uid, projectId, paper.id],
-    queryFn: () => listPaperAnnotations(uid, projectId, paper.id),
-    enabled: !!uid && !!paper.id,
-  });
+  // Real-time Firestore subscription for personal or shared Remote Chat annotations
+  useEffect(() => {
+    if (!uid || !paper.id) return;
+    return subscribeScopedAnnotations(resolvedScope, paper.id, setAnnotations);
+  }, [uid, paper.id, resolvedScope]);
+
+  // Notify parent when page or zoom changes (for Remote Chat presence sync)
+  useEffect(() => {
+    onPageChange?.(pageNumber, scale);
+  }, [pageNumber, scale, onPageChange]);
+
+  // Sync page, zoom & PDF scroll when following a presenter in Remote Chat (Strict Follow Mode)
+  const followingPeer = presence?.followingPeer || null;
+  useEffect(() => {
+    if (!followingPeer) return;
+    if (followingPeer.activePaperId && followingPeer.activePaperId !== paper.id) return;
+    if (followingPeer.pageNumber && followingPeer.pageNumber !== pageNumber) {
+      setPageNumber(followingPeer.pageNumber);
+    }
+    if (typeof followingPeer.zoom === "number" && Math.abs(followingPeer.zoom - scale) > 0.03) {
+      setScale(followingPeer.zoom);
+    }
+    if (typeof followingPeer.pdfScrollRatio === "number" && viewportRef.current) {
+      const el = viewportRef.current;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const targetTop = followingPeer.pdfScrollRatio * maxScroll;
+      if (Math.abs(el.scrollTop - targetTop) > 4) {
+        el.scrollTo({ top: targetTop, behavior: "smooth" });
+      }
+    }
+  }, [
+    followingPeer?.activePaperId,
+    followingPeer?.pageNumber,
+    followingPeer?.zoom,
+    followingPeer?.pdfScrollRatio,
+    paper.id,
+    pageNumber,
+    scale,
+    followingPeer,
+  ]);
+
+  const openAnnotationCount = useMemo(
+    () => annotations.filter((a) => a.status !== "resolved").length,
+    [annotations]
+  );
 
   const pageTextHighlights = useMemo(() => {
     const userSaved = (annotations || [])
       .filter((a) => a.type === "highlight" && a.pageNumber === pageNumber && a.selectedText?.trim())
-      .map((a) => ({ id: a.id, text: a.selectedText, color: a.color || "#1A8BFF" }));
+      .map((a) => ({
+        id: a.id,
+        text: a.selectedText,
+        color: a.status === "resolved" ? "#94A3B8" : a.color || "#1A8BFF",
+      }));
     const aiAuto = (paper.autoHighlights || [])
       .filter((h) => h.text?.trim() && (!h.pageNumber || h.pageNumber === pageNumber))
       .map((h, i) => ({ id: `ai_auto_${i}`, text: h.text, color: h.color || "#10B981" }));
@@ -195,7 +323,7 @@ export function SmartPdfPane({
     setHasPdfBytes(false);
     setIsSessionLocalPdf(false);
     setPageNumber(paper.initialPage || 1);
-    setFloatingSel(null);
+    clearFloatingSelection();
 
     (async () => {
       try {
@@ -442,11 +570,15 @@ export function SmartPdfPane({
   };
 
   const handleSelectionCapture = useCallback(() => {
-    if (effectivePanMode) return;
+    if (effectivePanMode || toolMode === "extract") return;
+    // Never wipe the floating toolbar/comment composer while user is typing in it!
+    if (commentComposerOpenRef.current) return;
+
     const sel = window.getSelection();
     const txt = sel?.toString().trim() || "";
-    if (!sel || sel.isCollapsed || txt.length < 3 || sel.rangeCount === 0) {
+    if (!sel || sel.isCollapsed || txt.length < 2 || sel.rangeCount === 0) {
       setFloatingSel(null);
+      presence?.broadcastSelection(null);
       return;
     }
     const range = sel.getRangeAt(0);
@@ -466,21 +598,36 @@ export function SmartPdfPane({
       viewportSize.baseH
     );
 
-    const toolbarW = 304;
+    // Broadcast live text selection to collaborators in Remote Chat
+    if (presence && rects.length > 0) {
+      presence.broadcastSelection(
+        rects.map((r) => ({
+          surface: "pdf" as const,
+          nx0: r.nx0,
+          ny0: r.ny0,
+          nx1: r.nx1,
+          ny1: r.ny1,
+          page: pageNumber,
+        }))
+      );
+    }
+
+    const toolbarW = 356;
     const x = Math.max(
       10,
       Math.min(window.innerWidth - toolbarW - 10, firstLineRect.left + firstLineRect.width / 2 - toolbarW / 2)
     );
     // Always float directly above the selected line
-    const y = Math.max(8, firstLineRect.top - 48);
+    const y = Math.max(8, firstLineRect.top - 50);
 
     setFloatingSel({ text: txt, rects, x, y, above: true });
-  }, [effectivePanMode, pageNumber, viewportSize.baseW, viewportSize.baseH]);
+  }, [effectivePanMode, toolMode, pageNumber, viewportSize.baseW, viewportSize.baseH, presence]);
 
   // Reliable floating toolbar trigger even during fast multi-line drags or keyboard selection
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const onSelChange = () => {
+      if (commentComposerOpenRef.current) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => handleSelectionCapture(), 90);
     };
@@ -491,38 +638,131 @@ export function SmartPdfPane({
     };
   }, [handleSelectionCapture]);
 
-  // Hide floating toolbar while scrolling viewport
+  // Hide floating toolbar while scrolling viewport (unless typing a comment) + broadcast PDF scroll
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
-    const onScroll = () => setFloatingSel(null);
+    const onScroll = () => {
+      if (!commentComposerOpenRef.current) {
+        setFloatingSel(null);
+      }
+      if (presence && !presence.followingPeer) {
+        const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
+        presence.broadcastPdfScroll(el.scrollTop / maxScroll);
+      }
+    };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
-  }, []);
+  }, [presence]);
 
-  const handleHighlightSelection = async (colorOverride?: string) => {
+  const handleHighlightSelection = async (
+    colorOverride?: string,
+    noteTextOverride?: string,
+    tagsOverride?: string[]
+  ) => {
     if (!floatingSel?.text.trim()) return;
     const chosenColor = colorOverride || hlColor;
     setSavingHl(true);
     try {
-      await addPaperAnnotation(uid, projectId, paper.id, {
+      await addScopedAnnotation(resolvedScope, paper.id, {
         type: "highlight",
         pageNumber,
         selectedText: floatingSel.text.trim(),
-        noteText: "",
+        noteText: (noteTextOverride ?? "").trim(),
         color: chosenColor,
         rects: floatingSel.rects,
         linkedClaimId: null,
+        tags: tagsOverride || [],
+        status: "open",
+        authorUid: effectiveUser.uid,
+        authorName: effectiveUser.name,
+        authorPhoto: effectiveUser.photoURL,
+        replyCount: 0,
       });
       await queryClient.invalidateQueries({ queryKey: ["paper-annotations", uid, projectId, paper.id] });
       window.getSelection()?.removeAllRanges();
-      setFloatingSel(null);
-      onNotify(`Highlighted text on page ${pageNumber}`, "ok");
+      presence?.broadcastSelection(null);
+      clearFloatingSelection();
+      if (noteTextOverride?.trim()) {
+        setSideDrawer("annotations");
+        onNotify(`Added comment on page ${pageNumber}`, "ok");
+      } else {
+        onNotify(`Highlighted text on page ${pageNumber}`, "ok");
+      }
     } catch (err: any) {
       onNotify(err?.message || "Could not save highlight", "error");
     } finally {
       setSavingHl(false);
     }
+  };
+
+  // Interactive Table & Figure Data Extractor helpers
+  const runVisualExtraction = async (normRect?: { nx0: number; ny0: number; nx1: number; ny1: number }) => {
+    const canvas = canvasRef.current;
+    if (!canvas && !pdfDoc) {
+      onNotify("Load a PDF first to extract tables or figures.", "error");
+      return;
+    }
+    const apiKey = await getUserGeminiKey(uid).catch(() => null);
+    if (!apiKey) {
+      onRequestGeminiKey?.();
+      onNotify("Add your Gemini API key in Settings to extract tables & figures.", "error");
+      return;
+    }
+
+    setSideDrawer("extractor");
+    setExtractingVisual(true);
+    setExtractError(null);
+    try {
+      let imageBase64 = "";
+      let mimeType = "image/jpeg";
+      let cropDataUrl = "";
+
+      if (normRect && canvas) {
+        const cropped = renderPdfRegionToBase64(canvas, normRect);
+        imageBase64 = cropped.dataBase64;
+        mimeType = cropped.mimeType;
+        cropDataUrl = cropped.dataUrl;
+      } else if (pdfDoc) {
+        const full = await renderPdfPageToBase64(pdfDoc, pageNumber, 1.6);
+        imageBase64 = full.dataBase64;
+        mimeType = full.mimeType;
+        cropDataUrl = `data:${full.mimeType};base64,${full.dataBase64}`;
+      }
+
+      const extracted = await extractRegionVisualData({
+        pageNumber,
+        imageBase64,
+        mimeType,
+        cropDataUrl,
+        geminiApiKey: apiKey,
+        paperTitle: paper.title,
+      });
+      setExtractResult(extracted);
+    } catch (err: any) {
+      setExtractError(err?.message || "Could not extract structured data from this region.");
+    } finally {
+      setExtractingVisual(false);
+      setCropRect(null);
+    }
+  };
+
+  const getNormPosInWrapper = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = wrapperRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      nx: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+      ny: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+    };
+  };
+
+  const handlePageManualStep = (nextPage: number) => {
+    // In Strict Follow Mode, user cannot manually step pages — must click Exit Follow first
+    if (presence?.followingUid) return;
+    clearFloatingSelection();
+    setPageNumber(nextPage);
   };
 
   const handleUploadLocal = async (file: File) => {
@@ -625,6 +865,25 @@ export function SmartPdfPane({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={() => setSideDrawer((prev) => (prev === "annotations" ? "none" : "annotations"))}
+            title="Annotations & Review Threads"
+            className={cn(
+              "inline-flex items-center gap-1 h-7 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+              sideDrawer === "annotations"
+                ? "bg-[#1A8BFF]/15 text-[#1A8BFF]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+            )}
+          >
+            <MessageSquare className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Notes</span>
+            {openAnnotationCount > 0 && (
+              <span className="text-[10px] font-mono px-1 rounded-full bg-[#1A8BFF] text-white">
+                {openAnnotationCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={onClose}
             title="Close paper panel"
             className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
@@ -634,7 +893,15 @@ export function SmartPdfPane({
         </div>
       </div>
 
-      {/* Interactive Toolbar: Select/Pan, Page Nav, Zoom + Fit Width */}
+      {/* Following Presenter Banner (Strict Follow Mode in Remote Chat) */}
+      {presence && (
+        <FollowingPresenterBanner
+          presenter={presence.followingPeer}
+          onExit={() => presence.setFollowingUid(null)}
+        />
+      )}
+
+      {/* Interactive Toolbar: Select/Pan/Extract, Page Nav, Zoom + Fit Width */}
       <div className="h-10 px-2.5 border-b border-[var(--border)] bg-[var(--bg)]/70 flex items-center justify-between gap-1.5 shrink-0 text-xs overflow-x-auto">
         <div className="flex items-center gap-1 shrink-0">
           <button
@@ -663,13 +930,34 @@ export function SmartPdfPane({
           >
             <Hand className="h-3.5 w-3.5" />
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = toolMode === "extract" ? "select" : "extract";
+              setToolMode(next);
+              if (next === "extract") {
+                setSideDrawer("extractor");
+                setFloatingSel(null);
+              }
+            }}
+            title="Extract Table or Figure (drag a box on the PDF)"
+            className={cn(
+              "h-6 px-1.5 rounded flex items-center gap-1 cursor-pointer text-[10.5px] font-medium",
+              toolMode === "extract"
+                ? "bg-[#1A8BFF] text-white"
+                : "text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+            )}
+          >
+            <TableProperties className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Extract</span>
+          </button>
 
           <span className="h-4 w-px bg-[var(--border)] mx-1" />
 
           <button
             type="button"
             disabled={pageNumber <= 1}
-            onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
+            onClick={() => handlePageManualStep(Math.max(1, pageNumber - 1))}
             className="h-6 w-6 rounded border border-[var(--border)] flex items-center justify-center disabled:opacity-35 cursor-pointer"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
@@ -680,7 +968,7 @@ export function SmartPdfPane({
           <button
             type="button"
             disabled={numPages > 0 && pageNumber >= numPages}
-            onClick={() => setPageNumber((p) => Math.min(numPages, p + 1))}
+            onClick={() => handlePageManualStep(Math.min(numPages, pageNumber + 1))}
             className="h-6 w-6 rounded border border-[var(--border)] flex items-center justify-center disabled:opacity-35 cursor-pointer"
           >
             <ChevronRight className="h-3.5 w-3.5" />
@@ -747,16 +1035,34 @@ export function SmartPdfPane({
         </div>
       </div>
 
+      {/* Main Body: Document Viewport + Optional Side Drawer (Annotations / Extractor) */}
+      <div className="flex-1 min-h-0 flex relative overflow-hidden">
+      {/* Strict Follow Lock Shield — blocks manual scroll/clicks until user clicks Exit Follow */}
+      {presence?.followingPeer && (
+        <StrictFollowLockShield
+          presenterName={presence.followingPeer.displayName}
+          onExit={() => presence.setFollowingUid(null)}
+        />
+      )}
       {/* Document Viewport with Pan + Ctrl/Cmd Wheel Zoom */}
       <div
         ref={viewportRef}
         onMouseDown={handleViewportMouseDown}
         onMouseMove={handleViewportMouseMove}
         onMouseUp={handleViewportMouseUp}
-        onMouseLeave={handleViewportMouseUp}
+        onMouseLeave={() => {
+          handleViewportMouseUp();
+          presence?.clearCursor();
+        }}
         className={cn(
-          "flex-1 overflow-auto p-4 bg-[#e8ecf2] dark:bg-[#060911] flex justify-center items-start",
-          effectivePanMode ? (isDragging ? "cursor-grabbing select-none" : "cursor-grab select-none") : "cursor-default"
+          "flex-1 min-w-0 overflow-auto p-3 sm:p-4 bg-[#e8ecf2] dark:bg-[#060911] flex justify-center items-start",
+          effectivePanMode
+            ? isDragging
+              ? "cursor-grabbing select-none"
+              : "cursor-grab select-none"
+            : toolMode === "extract"
+              ? "cursor-crosshair select-none"
+              : "cursor-default"
         )}
       >
         {loading ? (
@@ -780,7 +1086,47 @@ export function SmartPdfPane({
             >
               <div
                 ref={wrapperRef}
-                onMouseUp={handleSelectionCapture}
+                onMouseDown={(e) => {
+                  if (toolMode === "extract" && e.button === 0) {
+                    e.preventDefault();
+                    const pos = getNormPosInWrapper(e);
+                    if (pos) {
+                      cropStartRef.current = pos;
+                      setCropRect({ nx0: pos.nx, ny0: pos.ny, nx1: pos.nx, ny1: pos.ny });
+                    }
+                  }
+                }}
+                onMouseMove={(e) => {
+                  const pos = getNormPosInWrapper(e);
+                  if (pos && presence) {
+                    presence.broadcastCursor("pdf", pos.nx, pos.ny, pageNumber);
+                  }
+                  if (toolMode === "extract" && cropStartRef.current && pos) {
+                    const s = cropStartRef.current;
+                    setCropRect({
+                      nx0: Math.min(s.nx, pos.nx),
+                      ny0: Math.min(s.ny, pos.ny),
+                      nx1: Math.max(s.nx, pos.nx),
+                      ny1: Math.max(s.ny, pos.ny),
+                    });
+                  }
+                }}
+                onMouseUp={() => {
+                  if (toolMode === "extract" && cropStartRef.current) {
+                    cropStartRef.current = null;
+                    if (
+                      cropRect &&
+                      cropRect.nx1 - cropRect.nx0 > 0.03 &&
+                      cropRect.ny1 - cropRect.ny0 > 0.02
+                    ) {
+                      runVisualExtraction(cropRect);
+                    } else {
+                      setCropRect(null);
+                    }
+                    return;
+                  }
+                  handleSelectionCapture();
+                }}
                 onTouchEnd={handleSelectionCapture}
                 className="relative bg-white origin-top-left will-change-transform"
                 style={{
@@ -793,8 +1139,34 @@ export function SmartPdfPane({
                 {/* REAL PDF.js TextLayer — highlights live directly inside its text spans! */}
                 <div
                   ref={textLayerRef}
-                  className={cn("citemate-pdf-text-layer", effectivePanMode && "pointer-events-none")}
+                  className={cn(
+                    "citemate-pdf-text-layer",
+                    (effectivePanMode || toolMode === "extract") && "pointer-events-none"
+                  )}
                 />
+
+                {/* Region-select marquee box for Interactive Table & Figure Extractor */}
+                {cropRect && (
+                  <div
+                    className="pointer-events-none absolute z-20 border-2 border-[#1A8BFF] bg-[#1A8BFF]/15 rounded-sm shadow-sm"
+                    style={{
+                      left: `${cropRect.nx0 * 100}%`,
+                      top: `${cropRect.ny0 * 100}%`,
+                      width: `${(cropRect.nx1 - cropRect.nx0) * 100}%`,
+                      height: `${(cropRect.ny1 - cropRect.ny0) * 100}%`,
+                    }}
+                  />
+                )}
+
+                {/* Per-user Distinct Live Cursors on the PDF Page */}
+                {presence && (
+                  <LiveCursorsOverlay
+                    peers={presence.peers}
+                    surface="pdf"
+                    paperId={paper.id}
+                    pageNumber={pageNumber}
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -846,6 +1218,56 @@ export function SmartPdfPane({
         )}
       </div>
 
+      {/* Right Side Drawer (Desktop) / Slide-up Overlay Sheet (Mobile) */}
+      {sideDrawer === "annotations" && (
+        <div className="absolute inset-0 z-30 lg:static lg:w-[310px] xl:w-[340px] shrink-0 cm-sheet-slide-up lg:animate-none">
+          <AnnotationThreadRail
+            scope={resolvedScope}
+            paperId={paper.id}
+            annotations={annotations}
+            aiHighlights={paper.autoHighlights || []}
+            currentUser={effectiveUser}
+            participants={effectiveParticipants}
+            onJumpToPage={(pg) => {
+              handlePageManualStep(pg);
+              if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                setSideDrawer("none");
+              }
+            }}
+            onClose={() => setSideDrawer("none")}
+            onNotify={onNotify}
+          />
+        </div>
+      )}
+
+      {sideDrawer === "extractor" && (
+        <div className="absolute inset-0 z-30 lg:static lg:w-[340px] xl:w-[380px] shrink-0 cm-sheet-slide-up lg:animate-none">
+          <TableFigureExtractorDrawer
+            result={extractResult}
+            extracting={extractingVisual}
+            error={extractError}
+            pageNumber={pageNumber}
+            paperTitle={paper.title}
+            onClose={() => {
+              setSideDrawer("none");
+              if (toolMode === "extract") setToolMode("select");
+            }}
+            onScanFullPage={() => runVisualExtraction(undefined)}
+            onSendTableToChat={(md, pg) => {
+              onDiscussInChat({
+                quote: md,
+                pageNumber: pg,
+                paperTitle: paper.title,
+              });
+              onNotify("Sent extracted table to chat", "ok");
+            }}
+            onInsertChartToChat={onInsertChartToChat}
+            onNotify={onNotify}
+          />
+        </div>
+      )}
+      </div>
+
       {/* Floating Text-Selection Toolbar portaled to body so overflow/transforms never clip it */}
       {floatingSel &&
         typeof document !== "undefined" &&
@@ -853,68 +1275,152 @@ export function SmartPdfPane({
           <div
             style={{ left: `${floatingSel.x}px`, top: `${floatingSel.y}px` }}
             onMouseDown={(e) => {
-              e.preventDefault();
               e.stopPropagation();
             }}
-            className="fixed z-[200] flex items-center gap-1 rounded-full border border-white/15 bg-[#10141E]/95 backdrop-blur-md px-2 py-1.5 shadow-[0_14px_38px_-10px_rgba(0,0,0,0.75)] text-white text-[11px] animate-fade-rise"
+            className="fixed z-[200] flex flex-col gap-1.5 animate-fade-rise"
           >
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard.writeText(`"${floatingSel.text}" (p. ${pageNumber})`);
-                onNotify("Copied quote with page ref", "ok");
-                setFloatingSel(null);
-              }}
-              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full hover:bg-white/10 transition-colors cursor-pointer"
+            <div
+              onMouseDown={(e) => e.preventDefault()}
+              className="flex items-center gap-1 rounded-full border border-white/15 bg-[#10141E]/95 backdrop-blur-md px-2 py-1.5 shadow-[0_14px_38px_-10px_rgba(0,0,0,0.75)] text-white text-[11px]"
             >
-              <Copy className="h-3 w-3" /> Copy
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(`"${floatingSel.text}" (p. ${pageNumber})`);
+                  onNotify("Copied quote with page ref", "ok");
+                  clearFloatingSelection();
+                }}
+                className="inline-flex items-center gap-1 h-7 px-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <Copy className="h-3 w-3" /> Copy
+              </button>
 
-            <span className="h-4 w-px bg-white/15" />
+              <span className="h-4 w-px bg-white/15" />
 
-            <div className="flex items-center gap-1 px-1">
-              {HL_COLORS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  disabled={savingHl}
-                  title={`Highlight ${c.label}`}
-                  onClick={() => {
-                    setHlColor(c.hex);
-                    handleHighlightSelection(c.hex);
-                  }}
-                  style={{ backgroundColor: c.hex }}
-                  className="h-4 w-4 rounded-full ring-1 ring-white/40 hover:scale-110 transition-transform cursor-pointer"
-                />
-              ))}
+              <div className="flex items-center gap-1 px-1">
+                {HL_COLORS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    disabled={savingHl}
+                    title={`Highlight ${c.label}`}
+                    onClick={() => {
+                      setHlColor(c.hex);
+                      if (!commentComposerOpen) handleHighlightSelection(c.hex);
+                    }}
+                    style={{ backgroundColor: c.hex }}
+                    className={cn(
+                      "h-4 w-4 rounded-full ring-1 ring-white/40 hover:scale-110 transition-transform cursor-pointer",
+                      hlColor === c.hex && "ring-2 ring-white scale-110"
+                    )}
+                  />
+                ))}
+              </div>
+
+              <button
+                type="button"
+                disabled={savingHl}
+                onClick={() => handleHighlightSelection(hlColor)}
+                className="inline-flex items-center gap-1 h-7 px-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <Highlighter className="h-3 w-3 text-[#72B3FF]" /> Highlight
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCommentComposerOpen((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setTimeout(() => commentInputRef.current?.focus(), 30);
+                    }
+                    return next;
+                  });
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1 h-7 px-2 rounded-full transition-colors cursor-pointer",
+                  commentComposerOpen ? "bg-white/20 text-white" : "hover:bg-white/10"
+                )}
+              >
+                <MessageSquarePlus className="h-3 w-3 text-emerald-400" /> Comment
+              </button>
+
+              <span className="h-4 w-px bg-white/15" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  onDiscussInChat({
+                    quote: floatingSel.text,
+                    pageNumber,
+                    paperTitle: paper.title,
+                  });
+                  window.getSelection()?.removeAllRanges();
+                  presence?.broadcastSelection(null);
+                  clearFloatingSelection();
+                }}
+                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-[#1A8BFF] hover:bg-[#0D79F2] font-medium transition-colors cursor-pointer"
+              >
+                <Sparkles className="h-3 w-3" /> Ask AI
+              </button>
             </div>
 
-            <button
-              type="button"
-              disabled={savingHl}
-              onClick={() => handleHighlightSelection(hlColor)}
-              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full hover:bg-white/10 transition-colors cursor-pointer"
-            >
-              <Highlighter className="h-3 w-3 text-[#72B3FF]" /> Highlight
-            </button>
-
-            <span className="h-4 w-px bg-white/15" />
-
-            <button
-              type="button"
-              onClick={() => {
-                onDiscussInChat({
-                  quote: floatingSel.text,
-                  pageNumber,
-                  paperTitle: paper.title,
-                });
-                window.getSelection()?.removeAllRanges();
-                setFloatingSel(null);
-              }}
-              className="inline-flex items-center gap-1 h-7 px-3 rounded-full bg-[#1A8BFF] hover:bg-[#0D79F2] font-medium transition-colors cursor-pointer"
-            >
-              <Sparkles className="h-3 w-3" /> Ask AI
-            </button>
+            {commentComposerOpen && (
+              <div className="w-[320px] rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-primary)] shadow-2xl p-3 space-y-2">
+                <p className="text-[10.5px] italic text-[var(--text-muted)] line-clamp-2 border-l-2 pl-2" style={{ borderColor: hlColor }}>
+                  &ldquo;{floatingSel.text}&rdquo;
+                </p>
+                <textarea
+                  ref={commentInputRef}
+                  rows={2}
+                  value={commentDraft}
+                  onChange={(e) => setCommentDraft(e.target.value)}
+                  placeholder="Add an inline review comment..."
+                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] p-2 text-xs focus:outline-none focus:ring-1 focus:ring-[#1A8BFF] resize-none"
+                />
+                <div className="flex flex-wrap gap-1">
+                  {PRESET_TAGS.map((tag) => {
+                    const active = commentTags.includes(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() =>
+                          setCommentTags((prev) =>
+                            prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+                          )
+                        }
+                        className={cn(
+                          "px-1.5 py-0.5 rounded text-[10px] cursor-pointer transition-colors",
+                          active
+                            ? "bg-[#1A8BFF] text-white"
+                            : "bg-[var(--surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        )}
+                      >
+                        #{tag}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center justify-end gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => clearFloatingSelection()}
+                    className="h-7 px-2.5 rounded-md text-[11px] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingHl || !commentDraft.trim()}
+                    onClick={() => handleHighlightSelection(hlColor, commentDraft, commentTags)}
+                    className="h-7 px-3 rounded-md bg-[#1A8BFF] text-white text-[11px] font-medium hover:bg-[#0D79F2] disabled:opacity-40 cursor-pointer"
+                  >
+                    {savingHl ? "Saving..." : "Post Comment"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>,
           document.body
         )}

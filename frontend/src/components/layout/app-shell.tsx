@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Bug,
   FolderKanban,
   LogIn,
   Menu,
@@ -17,10 +18,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BrandMark } from "@/components/layout/brand-mark";
+import { BugReportModal } from "@/components/layout/bug-report-modal";
+import { DesktopPwaInstallButton } from "@/components/layout/desktop-pwa-install";
 import { SettingsModal } from "@/components/layout/settings-modal";
 import { useAuth, useTheme } from "@/components/providers";
+import { markSessionDeleted } from "@/lib/session-lifecycle";
 import {
   deleteSession,
   listAllUserSessions,
@@ -73,6 +77,18 @@ export function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [bugReportOpen, setBugReportOpen] = useState(false);
+  const touchStartXRef = useRef<number | null>(null);
+
+  // Lock body scroll when mobile drawer is open
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [mobileOpen]);
 
   useEffect(() => {
     try {
@@ -107,17 +123,29 @@ export function AppShell({
     e.preventDefault();
     e.stopPropagation();
     if (!user) return;
-    // Optimistically remove immediately from sidebar!
+    // Broadcast deletion immediately so any active AI generation aborts & never resurrects this chat
+    markSessionDeleted(s.id, s.projectId);
+    // Optimistically remove immediately from sidebar and session caches
     queryClient.setQueryData<SessionDoc[]>(["fb-sessions", user.uid], (prev) =>
       (prev || []).filter((item) => item.id !== s.id)
     );
-    if (pathname === `/projects/${s.projectId}/sessions/${s.id}`) {
-      router.push("/research/new");
+    queryClient.removeQueries({
+      queryKey: ["fb-session", user.uid, s.projectId, s.id],
+    });
+    queryClient.removeQueries({
+      queryKey: ["fb-messages", user.uid, s.projectId, s.id],
+    });
+    const sessionPath = `/projects/${s.projectId}/sessions/${s.id}`;
+    const browserPath = typeof window !== "undefined" ? window.location.pathname : "";
+    if (pathname === sessionPath || browserPath === sessionPath) {
+      if (pathname !== "/research/new") {
+        router.push("/research/new");
+      }
     }
     try {
       await deleteSession(user.uid, s.projectId, s.id);
     } catch {
-      queryClient.invalidateQueries({ queryKey: ["fb-sessions", user.uid] });
+      // Keep it removed even if Firestore doc wasn't created yet when deleted mid-generation
     }
   };
 
@@ -228,7 +256,31 @@ export function AppShell({
         <div className="flex-1" />
       )}
 
-      <div className={cn("border-t border-[var(--border)] shrink-0", isSlim ? "p-2 flex flex-col items-center gap-1.5" : "p-2.5")}>
+      <div className={cn("border-t border-[var(--border)] shrink-0 space-y-1", isSlim ? "p-2 flex flex-col items-center gap-1.5 space-y-0" : "p-2.5")}>
+        {!onNavigate && <DesktopPwaInstallButton slim={isSlim} />}
+        <button
+          type="button"
+          onClick={() => {
+            onNavigate?.();
+            setBugReportOpen(true);
+          }}
+          title="Beta — Report a bug if you encounter one"
+          className={cn(
+            "flex items-center rounded-lg text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer",
+            isSlim ? "h-8 w-8 justify-center" : "gap-2.5 h-8 px-2.5 w-full justify-between"
+          )}
+          aria-label="Report a bug"
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <Bug className="h-3.5 w-3.5 shrink-0 text-amber-500" strokeWidth={1.7} />
+            {!isSlim && <span className="truncate">Report a bug</span>}
+          </span>
+          {!isSlim && (
+            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[9.5px] font-semibold uppercase tracking-wide shrink-0">
+              Beta
+            </span>
+          )}
+        </button>
         {isSlim && (
           <button
             onClick={toggleTheme}
@@ -262,12 +314,27 @@ export function AppShell({
             onClick={onNavigate}
             title="Sign in"
             className={cn(
-              "flex items-center justify-center rounded-lg bg-[#101827] text-white text-sm font-medium hover:bg-[#182438] dark:bg-[#1A8BFF] dark:hover:bg-[#0D79F2] transition-colors",
+              "flex items-center justify-center rounded-lg bg-[#101827] text-white text-sm font-medium hover:bg-[#182438] dark:bg-[var(--accent)] dark:hover:bg-[var(--accent-hover)] transition-colors",
               isSlim ? "h-8 w-8 text-xs" : "h-9 w-full"
             )}
           >
             {isSlim ? <LogIn className="h-3.5 w-3.5" /> : "Sign in"}
           </Link>
+        )}
+        {!isSlim && (
+          <div className="pt-1.5 mt-1 border-t border-[var(--border)]/70 px-2 flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <img
+                src="/adam.png"
+                alt="Adam"
+                width={15}
+                height={15}
+                className="h-[15px] w-[15px] rounded-full object-cover ring-1 ring-[var(--border-strong)] shrink-0"
+              />
+              <span className="truncate">Made by Adam</span>
+            </div>
+            <span className="text-[9.5px] opacity-75 shrink-0">Beta</span>
+          </div>
         )}
       </div>
     </>
@@ -275,54 +342,114 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text-primary)] flex flex-col lg:flex-row">
-      {/* Mobile Header */}
-      <header className="lg:hidden sticky top-0 z-30 h-14 px-4 flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface)]">
-        <Link href="/" className="flex items-center gap-2.5">
-          <BrandMark />
-          <span className="font-semibold text-sm tracking-tight">CiteMate</span>
-        </Link>
+      {/* Mobile & Tablet Header (glassmorphic sticky bar with animated morphing hamburger) */}
+      <header className="lg:hidden sticky top-0 z-30 h-14 px-3.5 sm:px-5 flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface)]/92 backdrop-blur-md supports-[backdrop-filter]:bg-[var(--surface)]/80">
         <div className="flex items-center gap-2">
           <button
+            type="button"
+            onClick={() => setMobileOpen((v) => !v)}
+            className="h-10 w-10 -ml-1 rounded-xl flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] active:scale-95 transition-all cursor-pointer"
+            aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
+            aria-expanded={mobileOpen}
+          >
+            <span className="relative w-5 h-4 flex flex-col justify-between items-center">
+              <span
+                className={cn(
+                  "block h-[2px] w-5 rounded-full bg-current transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] origin-center",
+                  mobileOpen && "translate-y-[7px] rotate-45"
+                )}
+              />
+              <span
+                className={cn(
+                  "block h-[2px] w-4 self-start rounded-full bg-current transition-all duration-200 ease-out",
+                  mobileOpen && "opacity-0 scale-x-0"
+                )}
+              />
+              <span
+                className={cn(
+                  "block h-[2px] w-5 rounded-full bg-current transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] origin-center",
+                  mobileOpen && "-translate-y-[7px] -rotate-45"
+                )}
+              />
+            </span>
+          </button>
+          <Link href="/" className="flex items-center gap-2">
+            <BrandMark />
+            <span className="font-semibold text-sm tracking-tight">CiteMate</span>
+          </Link>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <Link
+            href="/research/new"
+            className="inline-flex items-center gap-1 h-9 px-3 rounded-xl bg-[var(--surface-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--border)] active:scale-95 transition-all"
+          >
+            <Plus className="h-3.5 w-3.5 text-[#1A8BFF]" strokeWidth={2} />
+            <span>New</span>
+          </Link>
+          <button
+            type="button"
             onClick={toggleTheme}
-            className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+            className="h-9 w-9 rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition-all cursor-pointer"
             aria-label="Toggle theme"
           >
-            {theme === "dark" ? <Sun className="h-4 w-4" strokeWidth={1.5} /> : <Moon className="h-4 w-4" strokeWidth={1.5} />}
-          </button>
-          <button
-            onClick={() => setMobileOpen((v) => !v)}
-            className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
-            aria-label="Toggle navigation"
-          >
-            {mobileOpen ? <X className="h-4 w-4" strokeWidth={1.5} /> : <Menu className="h-4 w-4" strokeWidth={1.5} />}
+            {theme === "dark" ? <Sun className="h-4 w-4" strokeWidth={1.6} /> : <Moon className="h-4 w-4" strokeWidth={1.6} />}
           </button>
         </div>
       </header>
 
-      {/* Mobile Drawer */}
-      {mobileOpen && (
-        <div className="lg:hidden fixed inset-0 z-40 bg-black/30" onClick={() => setMobileOpen(false)}>
-          <div
-            className="w-72 h-full bg-[var(--surface)] border-r border-[var(--border)] flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="h-14 px-4 flex items-center justify-between border-b border-[var(--border)] shrink-0">
-              <Link href="/" className="flex items-center gap-2.5" onClick={() => setMobileOpen(false)}>
-                <BrandMark />
-                <span className="font-semibold text-base tracking-tight">CiteMate</span>
-              </Link>
-              <button
-                onClick={() => setMobileOpen(false)}
-                className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] cursor-pointer"
-                aria-label="Close navigation"
-              >
-                <X className="h-4 w-4" strokeWidth={1.5} />
-              </button>
-            </div>
+      {/* Animated Mobile / Tablet Slide-Over Drawer (swipe-left to close) */}
+      <div
+        className={cn(
+          "lg:hidden fixed inset-0 z-50 transition-all duration-300 ease-out",
+          mobileOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+        )}
+        aria-hidden={!mobileOpen}
+      >
+        <div
+          className={cn(
+            "absolute inset-0 bg-black/45 backdrop-blur-[2px] transition-opacity duration-300",
+            mobileOpen ? "opacity-100" : "opacity-0"
+          )}
+          onClick={() => setMobileOpen(false)}
+        />
+        <aside
+          onTouchStart={(e) => {
+            touchStartXRef.current = e.touches[0]?.clientX ?? null;
+          }}
+          onTouchEnd={(e) => {
+            const startX = touchStartXRef.current;
+            const endX = e.changedTouches[0]?.clientX ?? null;
+            touchStartXRef.current = null;
+            if (startX !== null && endX !== null && startX - endX > 55) {
+              setMobileOpen(false);
+            }
+          }}
+          className={cn(
+            "relative w-[82vw] max-w-[310px] h-full bg-[var(--surface)] border-r border-[var(--border-strong)] shadow-2xl flex flex-col",
+            "transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform",
+            mobileOpen ? "translate-x-0" : "-translate-x-full"
+          )}
+        >
+          <div className="h-14 px-4 flex items-center justify-between border-b border-[var(--border)] shrink-0">
+            <Link href="/" className="flex items-center gap-2.5" onClick={() => setMobileOpen(false)}>
+              <BrandMark />
+              <span className="font-semibold text-base tracking-tight">CiteMate</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setMobileOpen(false)}
+              className="h-9 w-9 rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition-all cursor-pointer"
+              aria-label="Close navigation"
+            >
+              <X className="h-4 w-4" strokeWidth={1.6} />
+            </button>
+          </div>
+          <div className="flex-1 min-h-0 flex flex-col cm-drawer-stagger">
             {renderSidebarContent(() => setMobileOpen(false))}
           </div>
-        </div>
-      )}
+        </aside>
+      </div>
 
       {/* Desktop Sidebar (collapsible!) */}
       <aside
@@ -338,9 +465,12 @@ export function AppShell({
           )}
         >
           {!collapsed && (
-            <Link href="/" className="flex items-center gap-2.5 min-w-0">
+            <Link href="/" className="flex items-center gap-2 min-w-0">
               <BrandMark />
               <span className="font-semibold text-[15px] tracking-tight truncate">CiteMate</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[9.5px] font-semibold uppercase tracking-wide shrink-0">
+                Beta
+              </span>
             </Link>
           )}
           <div className="flex items-center gap-1 shrink-0">
@@ -384,6 +514,7 @@ export function AppShell({
       </main>
 
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <BugReportModal open={bugReportOpen} onClose={() => setBugReportOpen(false)} />
     </div>
   );
 }

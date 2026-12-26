@@ -26,9 +26,17 @@
   --text-primary: #101827;
   --text-secondary: #3b475a;
   --text-muted: #738096;
-  --accent: #5279f5;
-  --accent-ink: #365cd6;
-  --accent-soft: rgba(82, 121, 245, 0.1);
+  --accent: #1a8bff;
+  --accent-hover: #0d79f2;
+  --accent-ink: #2563eb;
+  --accent-soft: rgba(26, 139, 255, 0.11);
+  --accent-rgb: 26, 139, 255;
+  --stage-bg: #eef4fc;
+  --stage-glow-1: rgba(37, 99, 235, 0.24);
+  --stage-glow-2: rgba(14, 148, 200, 0.18);
+  --stage-glow-3: rgba(82, 121, 245, 0.16);
+  --dot-color-a: rgba(26, 102, 230, 0.34);
+  --dot-color-b: rgba(14, 148, 200, 0.28);
 }
 
 .dark {
@@ -41,8 +49,16 @@
   --text-secondary: #cbd5e1;
   --text-muted: #8b9bb4;
   --accent: #3b82f6;
+  --accent-hover: #2563eb;
   --accent-ink: #60a5fa;
   --accent-soft: rgba(59, 130, 246, 0.16);
+  --accent-rgb: 59, 130, 246;
+  --stage-bg: #0b101b;
+  --stage-glow-1: rgba(59, 130, 246, 0.20);
+  --stage-glow-2: rgba(14, 165, 233, 0.12);
+  --stage-glow-3: rgba(99, 102, 241, 0.12);
+  --dot-color-a: rgba(96, 165, 250, 0.44);
+  --dot-color-b: rgba(56, 189, 248, 0.34);
 }
 
 html {
@@ -96,28 +112,28 @@ body {
   animation: fadeRise 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* === Signature Atmospheric Cobalt Stage (Bolt-inspired, scholarly navy/sapphire/teal) === */
+/* === Signature Atmospheric Stage (theme-aware) === */
 .citemate-stage {
   position: relative;
   overflow: visible;
-  background-color: #eef4fc;
+  background-color: var(--stage-bg);
   background-image:
-    radial-gradient(ellipse 72% 60% at 64% 24%, rgba(37, 99, 235, 0.24), transparent 66%),
-    radial-gradient(ellipse 60% 54% at 14% 72%, rgba(14, 148, 200, 0.18), transparent 64%),
-    radial-gradient(ellipse 52% 46% at 86% 78%, rgba(82, 121, 245, 0.16), transparent 66%),
-    radial-gradient(ellipse 80% 42% at 50% 106%, rgba(238, 244, 252, 0.92), transparent 62%);
-  border: 1px solid rgba(26, 118, 255, 0.14);
-  box-shadow: 0 24px 64px -32px rgba(20, 62, 150, 0.22);
+    radial-gradient(ellipse 72% 60% at 64% 24%, var(--stage-glow-1), transparent 66%),
+    radial-gradient(ellipse 60% 54% at 14% 72%, var(--stage-glow-2), transparent 64%),
+    radial-gradient(ellipse 52% 46% at 86% 78%, var(--stage-glow-3), transparent 66%),
+    radial-gradient(ellipse 80% 42% at 50% 106%, color-mix(in srgb, var(--stage-bg) 92%, transparent), transparent 62%);
+  border: 1px solid rgba(var(--accent-rgb), 0.16);
+  box-shadow: 0 24px 64px -32px rgba(var(--accent-rgb), 0.24);
 }
 
 .dark .citemate-stage {
-  background-color: #0b101b;
+  background-color: var(--stage-bg);
   background-image:
-    radial-gradient(ellipse 68% 52% at 50% 0%, rgba(59, 130, 246, 0.18), transparent 64%),
-    radial-gradient(ellipse 50% 44% at 12% 82%, rgba(14, 165, 233, 0.11), transparent 62%),
-    radial-gradient(ellipse 46% 42% at 88% 82%, rgba(99, 102, 241, 0.11), transparent 64%),
-    linear-gradient(180deg, rgba(15, 23, 42, 0.35) 0%, rgba(11, 16, 27, 0.15) 55%, rgba(9, 12, 18, 0.72) 100%);
-  border: 1px solid rgba(148, 163, 184, 0.15);
+    radial-gradient(ellipse 68% 52% at 50% 0%, var(--stage-glow-1), transparent 64%),
+    radial-gradient(ellipse 50% 44% at 12% 82%, var(--stage-glow-2), transparent 62%),
+    radial-gradient(ellipse 46% 42% at 88% 82%, var(--stage-glow-3), transparent 64%),
+    linear-gradient(180deg, rgba(15, 23, 42, 0.28) 0%, rgba(11, 16, 27, 0.14) 55%, rgba(9, 12, 18, 0.68) 100%);
+  border: 1px solid var(--border);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.07),
     0 24px 64px -24px rgba(0, 0, 0, 0.65);
@@ -178,8 +194,8 @@ body {
   height: 56%;
   top: -8%;
   left: 18%;
-  background: radial-gradient(circle, rgba(37, 99, 235, 0.34), rgba(59, 130, 246, 0.14) 54%, transparent 74%);
-  opacity: 0.76;
+  background: radial-gradient(circle, var(--stage-glow-1), color-mix(in srgb, var(--stage-glow-1) 45%, transparent) 54%, transparent 74%);
+  opacity: 0.82;
   animation: ambientLightFloat1 11s ease-in-out infinite;
 }
 .citemate-ambient-blob-2 {
@@ -187,8 +203,8 @@ body {
   height: 52%;
   bottom: -10%;
   right: 16%;
-  background: radial-gradient(circle, rgba(14, 148, 200, 0.28), rgba(56, 189, 248, 0.11) 56%, transparent 75%);
-  opacity: 0.72;
+  background: radial-gradient(circle, var(--stage-glow-2), color-mix(in srgb, var(--stage-glow-2) 45%, transparent) 56%, transparent 75%);
+  opacity: 0.78;
   animation: ambientLightFloat2 13s ease-in-out infinite;
 }
 .citemate-ambient-blob-3 {
@@ -196,23 +212,22 @@ body {
   height: 46%;
   top: 24%;
   left: 26%;
-  background: radial-gradient(circle, rgba(82, 121, 245, 0.24), transparent 72%);
-  opacity: 0.64;
+  background: radial-gradient(circle, var(--stage-glow-3), transparent 72%);
+  opacity: 0.7;
   animation: ambientLightFloat3 15s ease-in-out infinite;
 }
 
-/* Dark mode: subtle moody blue sweep, zero harsh brightness */
 .dark .citemate-ambient-blob-1 {
-  background: radial-gradient(circle, rgba(30, 88, 210, 0.26), rgba(10, 42, 148, 0.1) 54%, transparent 74%);
-  opacity: 0.74;
+  background: radial-gradient(circle, var(--stage-glow-1), color-mix(in srgb, var(--stage-glow-1) 40%, transparent) 54%, transparent 74%);
+  opacity: 0.78;
 }
 .dark .citemate-ambient-blob-2 {
-  background: radial-gradient(circle, rgba(14, 126, 178, 0.22), rgba(8, 66, 124, 0.08) 56%, transparent 75%);
-  opacity: 0.68;
+  background: radial-gradient(circle, var(--stage-glow-2), color-mix(in srgb, var(--stage-glow-2) 40%, transparent) 56%, transparent 75%);
+  opacity: 0.72;
 }
 .dark .citemate-ambient-blob-3 {
-  background: radial-gradient(circle, rgba(64, 98, 205, 0.18), transparent 72%);
-  opacity: 0.58;
+  background: radial-gradient(circle, var(--stage-glow-3), transparent 72%);
+  opacity: 0.64;
 }
 
 /* While AI works: gentle opacity breath ONLY — animation keeps gliding seamlessly after reply! */
@@ -279,33 +294,33 @@ body {
 }
 
 .citemate-moving-dots-a {
-  background-image: radial-gradient(rgba(26, 102, 230, 0.34) 1.25px, transparent 1.25px);
-  background-size: 26px 26px;
-  opacity: 0.42;
+  background-image: radial-gradient(var(--dot-color-a) 0.75px, transparent 0.75px);
+  background-size: 14px 14px;
+  opacity: 0.56;
   animation: cmDotsDriftA 18s ease-in-out infinite;
 }
 .citemate-moving-dots-b {
-  background-image: radial-gradient(rgba(14, 148, 200, 0.28) 1px, transparent 1px);
-  background-size: 38px 38px;
-  background-position: 13px 11px;
-  opacity: 0.34;
+  background-image: radial-gradient(var(--dot-color-b) 0.6px, transparent 0.6px);
+  background-size: 20px 20px;
+  background-position: 7px 9px;
+  opacity: 0.48;
   animation: cmDotsDriftB 24s ease-in-out infinite;
 }
 
 .dark .citemate-moving-dots-a {
-  background-image: radial-gradient(rgba(96, 165, 250, 0.42) 1.2px, transparent 1.2px);
-  opacity: 0.36;
+  background-image: radial-gradient(var(--dot-color-a) 0.75px, transparent 0.75px);
+  opacity: 0.52;
 }
 .dark .citemate-moving-dots-b {
-  background-image: radial-gradient(rgba(56, 189, 248, 0.32) 1px, transparent 1px);
-  opacity: 0.28;
+  background-image: radial-gradient(var(--dot-color-b) 0.6px, transparent 0.6px);
+  opacity: 0.44;
 }
 
 .citemate-moving-dots-active {
-  opacity: 0.58;
+  opacity: 0.72;
 }
 .dark .citemate-moving-dots-active {
-  opacity: 0.5;
+  opacity: 0.66;
 }
 
 /* Splash screen progress bar (3s smooth fill) */
@@ -503,25 +518,71 @@ body {
 .ai-dot-2 { animation: typingBounce 1.2s infinite ease-in-out 0.16s; }
 .ai-dot-3 { animation: typingBounce 1.2s infinite ease-in-out 0.32s; }
 
-/* === Composer Descent Transition (fires when starting AI thinking flow) === */
-@keyframes composerDescend {
+/* === Cool Teleport-to-Bottom Composer Transition === */
+@keyframes cmStageWarpOut {
   0% {
     opacity: 1;
     transform: translateY(0) scale(1);
+    filter: blur(0px);
   }
   100% {
-    opacity: 0.96;
-    transform: translateY(28vh) scale(0.97);
+    opacity: 0;
+    transform: translateY(-24px) scale(0.96);
+    filter: blur(5px);
   }
 }
-.citemate-composer-descend {
-  animation: composerDescend 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.citemate-stage-exit {
+  animation: cmStageWarpOut 0.26s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  pointer-events: none;
 }
 
-@keyframes dockSettleIn {
+@keyframes cmComposerTeleportOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: drop-shadow(0 0 0 rgba(var(--accent-rgb), 0));
+  }
+  38% {
+    opacity: 1;
+    transform: translate3d(0, 12px, 0) scale(0.98, 1.03);
+    filter: drop-shadow(0 0 28px rgba(var(--accent-rgb), 0.55));
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 34vh, 0) scale(0.92, 0.82);
+    filter: blur(6px) drop-shadow(0 0 42px rgba(var(--accent-rgb), 0.75));
+  }
+}
+.citemate-composer-teleport-out {
+  animation: cmComposerTeleportOut 0.3s cubic-bezier(0.45, 0, 0.25, 1) forwards;
+  pointer-events: none;
+}
+
+@keyframes cmTeleportDockIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -44px, 0) scale(0.93, 1.04);
+    filter: blur(5px) drop-shadow(0 0 32px rgba(var(--accent-rgb), 0.65));
+  }
+  58% {
+    opacity: 1;
+    transform: translate3d(0, 5px, 0) scale(1.01, 0.99);
+    filter: blur(0px) drop-shadow(0 0 20px rgba(var(--accent-rgb), 0.35));
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: drop-shadow(0 0 0 rgba(var(--accent-rgb), 0));
+  }
+}
+.citemate-teleport-dock {
+  animation: cmTeleportDockIn 0.52s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes cmDockSettleIn {
   from {
-    opacity: 0.65;
-    transform: translateY(-28px) scale(0.985);
+    opacity: 0.72;
+    transform: translateY(-16px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -529,7 +590,21 @@ body {
   }
 }
 .citemate-dock-settle {
-  animation: dockSettleIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: cmDockSettleIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes cmFirstPromptEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+.cm-first-prompt-enter {
+  animation: cmFirstPromptEnter 0.42s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both;
 }
 
 /* === Real Selectable PDF.js TextLayer === */
@@ -582,4 +657,53 @@ body {
   z-index: -1;
   cursor: default;
   user-select: none;
+}
+
+/* === Responsive Mobile & Tablet Animations + Touch Sizing === */
+@keyframes cmSheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+.cm-sheet-slide-up {
+  animation: cmSheetSlideUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes cmDrawerItemIn {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.cm-drawer-stagger nav > * {
+  animation: cmDrawerItemIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.cm-drawer-stagger nav > *:nth-child(2) {
+  animation-delay: 45ms;
+}
+.cm-drawer-stagger nav > *:nth-child(3) {
+  animation-delay: 90ms;
+}
+
+/* Smooth GPU-interpolated Live Collaborative Cursors */
+.cm-live-cursor {
+  will-change: transform, opacity;
+  transition: transform 95ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease;
+}
+
+/* Prevent accidental horizontal overflow on narrow mobile screens */
+@media (max-width: 1023px) {
+  html,
+  body {
+    overflow-x: clip;
+  }
 }

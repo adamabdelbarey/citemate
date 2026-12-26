@@ -62,6 +62,7 @@ import {
   type StoredPaperEvidence,
   type ThinkingStep,
 } from "@/lib/firestore-db";
+import { isSessionDeleted, onSessionDeleted } from "@/lib/session-lifecycle";
 
 interface QueuedTurn {
   id: string;
@@ -136,6 +137,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   msg,
   projectId,
   animateReply,
+  animateFirstPrompt,
   isHighlighted,
   onCopy,
   onOpenInPanel,
@@ -144,6 +146,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   msg: ChatMessageDoc;
   projectId: string;
   animateReply: boolean;
+  animateFirstPrompt?: boolean;
   isHighlighted?: boolean;
   onCopy: (text: string, label: string) => void;
   onOpenInPanel: (paper: SmartPdfPanePaper) => void;
@@ -163,14 +166,16 @@ const ChatMessageRow = memo(function ChatMessageRow({
       <div
         id={`chat-msg-${msg.id}`}
         data-message-id={msg.id}
-        className={`group flex flex-col items-end gap-1 animate-fade-rise rounded-2xl transition-all duration-500 ${
+        className={`group flex flex-col items-end gap-1 ${
+          animateFirstPrompt ? "cm-first-prompt-enter" : "animate-fade-rise"
+        } rounded-2xl transition-all duration-500 ${
           isHighlighted
-            ? "ring-2 ring-[#1A8BFF] bg-[#1A8BFF]/10 p-2 -m-2"
+            ? "ring-2 ring-[var(--accent)] bg-[var(--accent)]/10 p-2 -m-2"
             : ""
         }`}
       >
-        <div className="max-w-[82%] rounded-2xl rounded-br-sm bg-[#101827] text-white dark:bg-[#182438] dark:border dark:border-[var(--border-strong)] px-4 py-3 text-sm leading-relaxed space-y-2 shadow-xs">
-          <p className="whitespace-pre-wrap">{msg.content}</p>
+        <div className="max-w-[82%] min-w-0 rounded-2xl rounded-br-sm bg-[#101827] text-white dark:bg-[#182438] dark:border dark:border-[var(--border-strong)] px-4 py-3 text-sm leading-relaxed space-y-2 shadow-xs">
+          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{msg.content}</p>
           {msg.attachedFiles && msg.attachedFiles.length > 0 && (
             <div className="flex flex-wrap gap-1.5 pt-1">
               {msg.attachedFiles.map((af, idx) => (
@@ -275,12 +280,14 @@ export function SessionChatView({
   initialSession,
   initialMessages,
   autoRunFirstTurn,
+  animateDockEntry = false,
 }: {
   projectId: string;
   sessionId: string;
   initialSession?: SessionDoc;
   initialMessages?: ChatMessageDoc[];
   autoRunFirstTurn?: AutoRunFirstTurnSpec;
+  animateDockEntry?: boolean;
 }) {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -294,6 +301,22 @@ export function SessionChatView({
   const autoRunTriggered = useRef(false);
   const processingRef = useRef(false);
   const freshAiIdsRef = useRef<Set<string>>(new Set());
+
+  // Abort any in-flight AI generation immediately if this session is deleted or unmounted
+  useEffect(() => {
+    const unsub = onSessionDeleted(({ sessionId: deletedId }) => {
+      if (deletedId === sessionId) {
+        abortRef.current?.abort();
+        setQueue([]);
+        setIsRunning(false);
+        setLiveSteps([]);
+      }
+    });
+    return () => {
+      unsub();
+      abortRef.current?.abort();
+    };
+  }, [sessionId]);
 
   const [rightPanePct, setRightPanePct] = useState(46);
   const [resizingPane, setResizingPane] = useState(false);
@@ -744,6 +767,9 @@ export function SessionChatView({
           }
         }
 
+        // If user deleted this chat while AI was generating, stop right here without writing anything back!
+        if (isSessionDeleted(activeSession.id)) return;
+
         // Render assistant reply ONCE with a permanent Firestore ID so saving never causes remount/double-render
         const aiMsgId = `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
         freshAiIdsRef.current.add(aiMsgId);
@@ -766,6 +792,7 @@ export function SessionChatView({
         queryClient.setQueryData<ChatMessageDoc[]>(
           ["fb-messages", user.uid, activeSession.projectId, activeSession.id],
           (prev) => {
+            if (isSessionDeleted(activeSession.id)) return prev;
             const list = prev || [];
             if (list.some((m) => m.id === aiMsgId)) return list;
             return [...list, { id: aiMsgId, ...aiMsgData, createdAt: new Date().toISOString() }];
@@ -775,6 +802,7 @@ export function SessionChatView({
         // Persist AI reply IMMEDIATELY under the exact same aiMsgId (zero remount, zero duplicate animation)
         (async () => {
           if (waitForPersist) await waitForPersist.catch((e) => console.error("waitForPersist failed:", e));
+          if (isSessionDeleted(activeSession.id)) return;
 
           const savedReply = await addSessionMessage(
             user.uid,
@@ -792,10 +820,13 @@ export function SessionChatView({
               return saved;
             })
             .catch((err) => {
+              if (isSessionDeleted(activeSession.id)) return null;
               console.error("Failed to save AI reply to Firestore:", err);
               show("Could not save reply to cloud — check connection.", "error");
               return null;
             });
+
+          if (isSessionDeleted(activeSession.id)) return;
 
           const saveMemoryPromise =
             effectiveMemory && out.newMemories.length > 0
@@ -819,6 +850,7 @@ export function SessionChatView({
               : Promise.resolve();
 
           const updateMetaPromise = (async () => {
+            if (isSessionDeleted(activeSession.id)) return;
             const updates: Record<string, any> = { status: "completed" };
             if (
               !activeSession.title ||
@@ -826,6 +858,7 @@ export function SessionChatView({
               activeSession.title === "New evidence session"
             ) {
               const aiTitle = await generateAiSessionTitle(promptText, out.assistantSummary, geminiKey);
+              if (isSessionDeleted(activeSession.id)) return;
               updates.title = aiTitle;
               queryClient.setQueryData(
                 ["fb-session", user.uid, activeSession.projectId, activeSession.id],
@@ -837,6 +870,7 @@ export function SessionChatView({
                   : prev
               );
             }
+            if (isSessionDeleted(activeSession.id)) return;
             await updateSession(user.uid, activeSession.projectId, activeSession.id, updates).catch(
               (e) => console.error("Failed to update session status/title:", e)
             );
@@ -845,6 +879,7 @@ export function SessionChatView({
           await Promise.all([saveMemoryPromise, updateMetaPromise]);
         })();
       } catch (err) {
+        if (isSessionDeleted(activeSession.id)) return;
         if (err instanceof AiAbortedError || abortRef.current?.signal.aborted) {
           const stopId = `opt-stop-${Date.now()}`;
           queryClient.setQueryData<ChatMessageDoc[]>(
@@ -979,7 +1014,9 @@ export function SessionChatView({
   }, [isRunning, queue, user, session, messages, queryClient, runTurn, liveConfig]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    // Don't force-scroll past the top of a single long first prompt; keep the user's first message fully visible
+    if ((messages?.length || 0) <= 1 && !liveSteps.length) return;
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages?.length, liveSteps.length, isRunning, queue.length]);
 
   const handleComposerSubmit = async ({
@@ -1331,14 +1368,15 @@ export function SessionChatView({
           </header>
 
           {/* Chat Thread */}
-          <div className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+          <div className="relative z-10 flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pt-6 pb-8">
             <div className="max-w-[880px] mx-auto space-y-6">
-              {displayMessages.map((msg: ChatMessageDoc) => (
+              {displayMessages.map((msg: ChatMessageDoc, idx: number) => (
                 <ChatMessageRow
                   key={msg.id}
                   msg={msg}
                   projectId={projectId}
                   animateReply={msg.role === "assistant" && freshAiIdsRef.current.has(msg.id)}
+                  animateFirstPrompt={animateDockEntry && idx === 0 && msg.role === "user"}
                   isHighlighted={highlightedMsgId === msg.id}
                   onCopy={handleCopy}
                   onOpenInPanel={handleOpenInPanel}
@@ -1357,7 +1395,11 @@ export function SessionChatView({
           </div>
 
           {/* Transparent Bottom Composer Dock */}
-          <div className="relative z-20 citemate-dock-settle bg-transparent px-4 pb-4 pt-2 shrink-0">
+          <div
+            className={`relative z-20 ${
+              animateDockEntry ? "citemate-teleport-dock" : "citemate-dock-settle"
+            } bg-transparent px-4 pb-4 pt-2 shrink-0`}
+          >
             <div className="max-w-[880px] mx-auto">
               <ResearchComposer
                 config={liveConfig}
@@ -1424,6 +1466,9 @@ export function SessionChatView({
                 uid={user.uid}
                 projectId={projectId}
                 paper={openPaper}
+                currentUserName={user.displayName}
+                currentUserPhoto={user.photoURL}
+                onRequestGeminiKey={() => setGeminiModalOpen(true)}
                 onClose={() => setOpenPaper(null)}
                 onDiscussInChat={({ quote, pageNumber, paperTitle }) => {
                   setComposerQuote({
@@ -1439,12 +1484,15 @@ export function SessionChatView({
           </>
         )}
         {openPaper && user && (
-          <div className="md:hidden fixed inset-0 z-50 bg-black/50 flex justify-end">
-            <div className="w-[94vw] max-w-[520px] h-full">
+          <div className="md:hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex justify-end">
+            <div className="w-full sm:w-[94vw] max-w-[540px] h-full cm-sheet-slide-up">
               <SmartPdfPane
                 uid={user.uid}
                 projectId={projectId}
                 paper={openPaper}
+                currentUserName={user.displayName}
+                currentUserPhoto={user.photoURL}
+                onRequestGeminiKey={() => setGeminiModalOpen(true)}
                 onClose={() => setOpenPaper(null)}
                 onDiscussInChat={({ quote, pageNumber, paperTitle }) => {
                   setOpenPaper(null);

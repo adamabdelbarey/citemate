@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Brain, CheckCircle2, Database, KeyRound, Loader2, Shield, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { GeminiOnboardingModal } from "@/components/onboarding/gemini-onboarding-modal";
+import { AppearanceSettings } from "@/components/settings/appearance-settings";
+import { CursorSettings } from "@/components/settings/cursor-settings";
 import { useAuth, useTheme } from "@/components/providers";
 import { Button } from "@/components/ui/button";
 import { useInlineToast } from "@/components/ui/toast";
@@ -13,7 +15,7 @@ import { deleteUserGeminiKey, updateUserProfile, type UserProfileDoc } from "@/l
 export default function SettingsPage() {
   const router = useRouter();
   const { user, loading: authLoading, refreshUser } = useAuth();
-  const { theme, setTheme } = useTheme();
+  const { colorScheme } = useTheme();
   const { show, ToastView } = useInlineToast();
 
   const [displayName, setDisplayName] = useState("");
@@ -52,7 +54,7 @@ export default function SettingsPage() {
         hasInstitutionalAccess,
         memoryEnabled,
         defaultCitationStyle: defaultStyle,
-        preferredTheme: theme,
+        preferredTheme: colorScheme,
       });
       await refreshUser();
       show("Settings saved to Firebase", "ok");
@@ -108,44 +110,19 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-[var(--text-secondary)]">Default citation style</label>
-              <select
-                value={defaultStyle}
-                onChange={(e) => setDefaultStyle(e.target.value as UserProfileDoc["defaultCitationStyle"])}
-                className="w-full h-10 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] text-sm focus:outline-none focus:ring-2 focus:ring-[#5279F5]/40"
-              >
-                <option value="apa7">APA 7 (Primary)</option>
-                <option value="ieee">IEEE</option>
-                <option value="mla">MLA 9</option>
-                <option value="chicago">Chicago 17</option>
-                <option value="harvard">Harvard</option>
-              </select>
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-[var(--text-secondary)]">Color theme</label>
-              <div className="grid grid-cols-2 gap-2 h-10">
-                <button
-                  type="button"
-                  onClick={() => setTheme("light")}
-                  className={`rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
-                    theme === "light" ? "border-[#5279F5] bg-[var(--accent-soft)]" : "border-[var(--border)] bg-[var(--bg)]"
-                  }`}
-                >
-                  Light
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTheme("dark")}
-                  className={`rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
-                    theme === "dark" ? "border-[#5279F5] bg-[var(--accent-soft)]" : "border-[var(--border)] bg-[var(--bg)]"
-                  }`}
-                >
-                  Dark
-                </button>
-              </div>
-            </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-[var(--text-secondary)]">Default citation style</label>
+            <select
+              value={defaultStyle}
+              onChange={(e) => setDefaultStyle(e.target.value as UserProfileDoc["defaultCitationStyle"])}
+              className="w-full h-10 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
+            >
+              <option value="apa7">APA 7 (Primary)</option>
+              <option value="ieee">IEEE</option>
+              <option value="mla">MLA 9</option>
+              <option value="chicago">Chicago 17</option>
+              <option value="harvard">Harvard</option>
+            </select>
           </div>
 
           <label className="flex items-center gap-2.5 text-sm text-[var(--text-secondary)] cursor-pointer">
@@ -174,6 +151,16 @@ export default function SettingsPage() {
             Save preferences
           </Button>
         </form>
+
+        {/* Appearance & Per-Mode Themes */}
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
+          <AppearanceSettings />
+        </div>
+
+        {/* Live Collaboration Cursor */}
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
+          <CursorSettings />
+        </div>
 
         {/* Gemini API key */}
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

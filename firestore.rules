@@ -46,14 +46,39 @@ rules_version = '2';
 //       isConversationalOnly (bool), attachedFiles, thinkingSteps,
 //       providerStatuses, summaryNote, filteredOutCount, pdfsScannedCount,
 //       papers, createdAt (timestamp)
+//   - /users/{userId}/projects/{projectId}/papers/{paperId}/annotations/{annotId}
+//       type (highlight|bookmark|note), pageNumber (int),
+//       tags (list<=12, optional), status (open|resolved, optional),
+//       resolvedBy (map|null, optional), resolvedAt (timestamp|null, optional),
+//       reactions (map<=20, optional), mentions (list<=20, optional),
+//       authorUid (string|null, optional), authorName (string|null, optional),
+//       authorPhoto (url|null, optional), replyCount (int 0..10000, optional),
+//       updatedAt (timestamp, optional)
+//   - /users/{userId}/projects/{projectId}/papers/{paperId}/annotations/{annotId}/replies/{replyId}
+//       text (string 1..5000), authorUid (string|null, optional),
+//       authorName (string|null, optional), authorPhoto (url|null, optional),
+//       reactions (map<=20, optional), mentions (list<=20, optional),
+//       updatedAt (timestamp, optional)
 //   - /remoteChats/{shareId}
 //       ownerUid, ownerName, title, projectName, projectContextSummary,
-//       deepResearch (bool, optional), intention, dateMode, dateFrom, dateTo,
+//       deepResearch (bool, optional), deviceClass (desktop|mobile|null, optional),
+//       intention, dateMode, dateFrom, dateTo,
 //       databaseMode, selectedDatabases, accessFilter, institutionalAccess,
 //       outputPreferences, allowContinue (bool), status, messageCount,
 //       createdAt, updatedAt
 //   - /remoteChats/{shareId}/messages/{messageId}
 //       Same message schema as session messages.
+//   - /remoteChats/{shareId}/presence/{memberUid}
+//       uid (string == memberUid == auth.uid), displayName (string<=200),
+//       cursorDesign (string<=40), color (string<=32),
+//       deviceClass (desktop|mobile|null, optional),
+//       chatScrollRatio (number|null, optional),
+//       pdfScrollRatio (number|null, optional),
+//       selectionRects (list<=80|null, optional)
+//   - /remoteChats/{shareId}/papers/{paperId}/annotations/{annotId}
+//       Collaborative annotation schema with required authorUid (string == auth.uid on create).
+//   - /remoteChats/{shareId}/papers/{paperId}/annotations/{annotId}/replies/{replyId}
+//       Collaborative reply schema with required authorUid (string == auth.uid on create) and text (1..5000).
 //
 // ===============================================================
 
@@ -145,6 +170,25 @@ service cloud.firestore {
     function isValidOptionalMap(data, field, maxSize) {
       return !(field in data) ||
              (data[field] is map && data[field].size() <= maxSize);
+    }
+
+    function isValidNullableMap(data, field, maxSize) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is map && data[field].size() <= maxSize);
+    }
+
+    function isValidOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] is timestamp;
+    }
+
+    function isValidNullableTimestamp(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp;
+    }
+
+    function isRemoteChatOwner(shareId) {
+      return isAuthenticated() &&
+             get(/databases/$(database)/documents/remoteChats/$(shareId)).data.ownerUid == request.auth.uid;
     }
 
     // ===============================================================
@@ -318,7 +362,7 @@ service cloud.firestore {
     function isValidRemoteChat(data) {
       return hasOnlyAllowedFields([
                'ownerUid', 'ownerName', 'title', 'projectName',
-               'projectContextSummary', 'deepResearch', 'intention', 'dateMode',
+               'projectContextSummary', 'deepResearch', 'deviceClass', 'intention', 'dateMode',
                'dateFrom', 'dateTo', 'databaseMode', 'selectedDatabases',
                'accessFilter', 'institutionalAccess', 'outputPreferences',
                'allowContinue', 'status', 'messageCount',
@@ -337,6 +381,7 @@ service cloud.firestore {
              isValidString(data.projectName, 0, 200) &&
              isValidString(data.projectContextSummary, 0, 100000) &&
              isValidOptionalBool(data, 'deepResearch') &&
+             (!('deviceClass' in data) || data.deviceClass == null || data.deviceClass in ['desktop', 'mobile']) &&
              data.intention in ['support', 'verify', 'topic', 'question'] &&
              data.dateMode in ['any', 'recent', 'custom'] &&
              isValidNullableDateField(data, 'dateFrom') &&
@@ -351,6 +396,44 @@ service cloud.firestore {
              isIntInRange(data.messageCount, 0, 100000) &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
+    }
+
+    function isValidAnnotation(data) {
+      return data.type in ['highlight', 'bookmark', 'note'] &&
+             data.pageNumber is int &&
+             isValidOptionalList(data, 'tags', 12) &&
+             (!('status' in data) || data.status in ['open', 'resolved']) &&
+             isValidNullableMap(data, 'resolvedBy', 10) &&
+             isValidNullableTimestamp(data, 'resolvedAt') &&
+             isValidOptionalMap(data, 'reactions', 20) &&
+             isValidOptionalList(data, 'mentions', 20) &&
+             isValidNullableStringField(data, 'authorUid', 0, 128) &&
+             isValidNullableStringField(data, 'authorName', 0, 200) &&
+             isValidNullableUrlField(data, 'authorPhoto') &&
+             isValidOptionalIntRange(data, 'replyCount', 0, 10000) &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidAnnotationReply(data) {
+      return isValidString(data.text, 1, 5000) &&
+             isValidNullableStringField(data, 'authorUid', 0, 128) &&
+             isValidNullableStringField(data, 'authorName', 0, 200) &&
+             isValidNullableUrlField(data, 'authorPhoto') &&
+             isValidOptionalMap(data, 'reactions', 20) &&
+             isValidOptionalList(data, 'mentions', 20) &&
+             isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidPresence(data) {
+      return data.uid is string &&
+             data.uid == request.auth.uid &&
+             isValidString(data.displayName, 0, 200) &&
+             isValidString(data.cursorDesign, 0, 40) &&
+             isValidString(data.color, 0, 32) &&
+             (!('deviceClass' in data) || data.deviceClass == null || data.deviceClass in ['desktop', 'mobile']) &&
+             (!('chatScrollRatio' in data) || data.chatScrollRatio == null || data.chatScrollRatio is number) &&
+             (!('pdfScrollRatio' in data) || data.pdfScrollRatio == null || data.pdfScrollRatio is number) &&
+             (!('selectionRects' in data) || data.selectionRects == null || (data.selectionRects is list && data.selectionRects.size() <= 80));
     }
 
     // ===============================================================
@@ -425,8 +508,13 @@ service cloud.firestore {
           match /annotations/{annotId} {
             allow read, delete: if isOwner(userId);
             allow create, update: if isOwner(userId) &&
-                                     request.resource.data.type in ['highlight', 'bookmark', 'note'] &&
-                                     request.resource.data.pageNumber is int;
+                                     isValidAnnotation(request.resource.data);
+
+            match /replies/{replyId} {
+              allow read, delete: if isOwner(userId);
+              allow create, update: if isOwner(userId) &&
+                                       isValidAnnotationReply(request.resource.data);
+            }
           }
 
           match /quality/{analysisId} {
@@ -505,6 +593,59 @@ service cloud.firestore {
                          );
         allow update, delete: if isAuthenticated() &&
                                  get(/databases/$(database)/documents/remoteChats/$(shareId)).data.ownerUid == request.auth.uid;
+      }
+
+      match /presence/{memberUid} {
+        allow read: if isAuthenticated();
+        allow create, update: if isAuthenticated() &&
+                                 request.auth.uid == memberUid &&
+                                 isValidPresence(request.resource.data);
+        allow delete: if isAuthenticated() && request.auth.uid == memberUid;
+      }
+
+      match /papers/{paperId}/annotations/{annotId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() &&
+                         isValidAnnotation(request.resource.data) &&
+                         request.resource.data.authorUid == request.auth.uid;
+        allow update: if isAuthenticated() &&
+                         isValidAnnotation(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['authorUid', 'createdAt']) &&
+                         (
+                           resource.data.authorUid == request.auth.uid ||
+                           isRemoteChatOwner(shareId) ||
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                             'reactions', 'status', 'resolvedBy', 'resolvedAt',
+                             'replyCount', 'tags', 'updatedAt'
+                           ])
+                         );
+        allow delete: if isAuthenticated() &&
+                         (
+                           resource.data.authorUid == request.auth.uid ||
+                           isRemoteChatOwner(shareId)
+                         );
+
+        match /replies/{replyId} {
+          allow read: if isAuthenticated();
+          allow create: if isAuthenticated() &&
+                           isValidAnnotationReply(request.resource.data) &&
+                           request.resource.data.authorUid == request.auth.uid;
+          allow update: if isAuthenticated() &&
+                           isValidAnnotationReply(request.resource.data) &&
+                           areImmutableFieldsUnchanged(['authorUid', 'createdAt']) &&
+                           (
+                             resource.data.authorUid == request.auth.uid ||
+                             isRemoteChatOwner(shareId) ||
+                             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                               'reactions', 'updatedAt'
+                             ])
+                           );
+          allow delete: if isAuthenticated() &&
+                           (
+                             resource.data.authorUid == request.auth.uid ||
+                             isRemoteChatOwner(shareId)
+                           );
+        }
       }
     }
 

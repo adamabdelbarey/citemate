@@ -229,6 +229,8 @@ export interface ChatMessageDoc {
   createdAt?: any;
 }
 
+export type RemoteDeviceClass = "desktop" | "mobile";
+
 export interface RemoteChatDoc extends SessionConfig {
   id: string;
   ownerUid: string;
@@ -236,6 +238,7 @@ export interface RemoteChatDoc extends SessionConfig {
   title: string;
   projectName: string;
   projectContextSummary: string;
+  deviceClass?: RemoteDeviceClass | null;
   allowContinue: boolean;
   status: "idle" | "running" | "completed" | "failed";
   messageCount: number;
@@ -874,12 +877,21 @@ export async function shareSessionAsRemoteChat(
   owner: UserProfileDoc,
   session: SessionDoc,
   messages: ChatMessageDoc[],
-  projectContextSummary: string
+  projectContextSummary: string,
+  deviceClass?: RemoteDeviceClass
 ): Promise<string> {
   if (session.shareId) {
     const existing = await getDoc(doc(db, "remoteChats", session.shareId));
     if (existing.exists()) return session.shareId;
   }
+
+  const detectedDevice: RemoteDeviceClass =
+    deviceClass ||
+    (typeof window !== "undefined" &&
+    (/android|webos|iphone|ipad|ipod|blackberry|iemobile|opera mini|mobile|tablet/i.test(navigator.userAgent || "") ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1))
+      ? "mobile"
+      : "desktop");
 
   const rcRef = doc(collection(db, "remoteChats"));
   const payload = stripUndefined({
@@ -888,6 +900,7 @@ export async function shareSessionAsRemoteChat(
     title: session.title,
     projectName: session.projectName,
     projectContextSummary: (projectContextSummary || "").slice(0, 90000),
+    deviceClass: detectedDevice,
     intention: session.intention,
     dateMode: session.dateMode,
     dateFrom: session.dateFrom || null,

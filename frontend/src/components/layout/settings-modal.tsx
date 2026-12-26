@@ -8,14 +8,16 @@ import {
   KeyRound,
   Loader2,
   LogOut,
-  Moon,
+  MousePointer2,
+  Palette,
   SlidersHorizontal,
-  Sun,
   Trash2,
   User as UserIcon,
   X,
 } from "lucide-react";
 import { GeminiOnboardingModal } from "@/components/onboarding/gemini-onboarding-modal";
+import { AppearanceSettings } from "@/components/settings/appearance-settings";
+import { CursorSettings } from "@/components/settings/cursor-settings";
 import { useAuth, useTheme } from "@/components/providers";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,7 +27,7 @@ import {
 } from "@/lib/firestore-db";
 import { cn } from "@/lib/utils";
 
-type SettingsTab = "profile" | "ai" | "preferences";
+type SettingsTab = "profile" | "appearance" | "cursor" | "ai" | "preferences";
 
 export function SettingsModal({
   open,
@@ -38,7 +40,7 @@ export function SettingsModal({
 }) {
   const router = useRouter();
   const { user, logout, refreshUser } = useAuth();
-  const { theme, setTheme } = useTheme();
+  const { colorScheme } = useTheme();
 
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [displayName, setDisplayName] = useState("");
@@ -90,7 +92,7 @@ export function SettingsModal({
         hasInstitutionalAccess,
         memoryEnabled,
         defaultCitationStyle: defaultStyle,
-        preferredTheme: theme,
+        preferredTheme: colorScheme,
       });
       await refreshUser();
       setStatusMsg({ text: "Changes saved", kind: "ok" });
@@ -112,6 +114,8 @@ export function SettingsModal({
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: typeof UserIcon }> = [
     { id: "profile", label: "Profile", icon: UserIcon },
+    { id: "appearance", label: "Appearance", icon: Palette },
+    { id: "cursor", label: "Cursor", icon: MousePointer2 },
     { id: "ai", label: "AI & Keys", icon: KeyRound },
     { id: "preferences", label: "Preferences", icon: SlidersHorizontal },
   ];
@@ -284,6 +288,10 @@ export function SettingsModal({
                 </form>
               )}
 
+              {tab === "appearance" && <AppearanceSettings />}
+
+              {tab === "cursor" && <CursorSettings />}
+
               {tab === "ai" && (
                 <div className="space-y-5">
                   <div>
@@ -383,40 +391,8 @@ export function SettingsModal({
                       Preferences
                     </h3>
                     <p className="text-xs text-[var(--text-muted)] mt-1">
-                      Customize appearance, default citations, and memory behavior.
+                      Configure default citations, institutional access, and memory behavior.
                     </p>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-[var(--text-secondary)]">
-                      Appearance
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setTheme("light")}
-                        className={cn(
-                          "h-9 rounded-lg border text-xs font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors",
-                          theme === "light"
-                            ? "border-[#1A8BFF] bg-[var(--accent-soft)] text-[var(--accent-ink)]"
-                            : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)]"
-                        )}
-                      >
-                        <Sun className="h-3.5 w-3.5" /> Light
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setTheme("dark")}
-                        className={cn(
-                          "h-9 rounded-lg border text-xs font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors",
-                          theme === "dark"
-                            ? "border-[#1A8BFF] bg-[var(--accent-soft)] text-[var(--accent-ink)]"
-                            : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-secondary)]"
-                        )}
-                      >
-                        <Moon className="h-3.5 w-3.5" /> Dark
-                      </button>
-                    </div>
                   </div>
 
                   <div className="space-y-1.5">

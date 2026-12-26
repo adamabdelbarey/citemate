@@ -32,12 +32,14 @@ import {
   addProjectFile,
   addSessionMessage,
   createSession,
+  deleteSession,
   ensureGeneralProject,
   listProjects,
   type ChatMessageDoc,
   type SessionConfig,
   type SessionDoc,
 } from "@/lib/firestore-db";
+import { isSessionDeleted, onSessionDeleted } from "@/lib/session-lifecycle";
 
 const GENERAL_GREETINGS = [
   "What do you want to verify?",
@@ -115,6 +117,31 @@ function NewResearchContent() {
   const [greeting, setGreeting] = useState("What do you want to verify?");
   const greetingPickedRef = useRef(false);
   const [activeChat, setActiveChat] = useState<ActiveInstantChat | null>(null);
+  const [launchingTeleport, setLaunchingTeleport] = useState(false);
+  const teleportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (teleportTimerRef.current) clearTimeout(teleportTimerRef.current);
+    };
+  }, []);
+
+  // If the user deletes the active in-place chat from the sidebar while AI is generating,
+  // immediately return to a clean New Chat screen!
+  useEffect(() => {
+    return onSessionDeleted(({ sessionId }) => {
+      setActiveChat((cur) => {
+        if (cur && cur.sessionId === sessionId) {
+          setLaunchingTeleport(false);
+          if (typeof window !== "undefined") {
+            window.history.replaceState(null, "", "/research/new");
+          }
+          return null;
+        }
+        return cur;
+      });
+    });
+  }, []);
 
   useEffect(() => {
     const spec = getToolCommand(cmdParam);
@@ -201,9 +228,9 @@ function NewResearchContent() {
     }
   }, [user, onboardingChecked]);
 
-  // INSTANT 0ms send: swaps in-place directly into SessionChatView on frame 1 while Firestore saves in background!
+  // Smooth teleport launch: animates composer down into bottom dock while Firestore persists in background!
   const handleStart = ({ text, files }: { text: string; files: ExtractedFileResult[] }) => {
-    if (!user || activeChat) return;
+    if (!user || activeChat || launchingTeleport) return;
 
     const chosen = (projects || []).find((p) => p.id === selectedProjectId) || {
       id: "general",
@@ -252,12 +279,16 @@ function NewResearchContent() {
       ...(prev || []),
     ]);
 
-    // Persist session + files + first user message concurrently in background (zero UI wait!)
+    // Persist session + files + first user message concurrently in background (aborting cleanly if deleted!)
     const persistPromise = (async () => {
+      if (isSessionDeleted(sessionId)) return;
       await ensureGeneralProject(user.uid).catch(() => undefined);
+      if (isSessionDeleted(sessionId)) return;
       for (const f of files) {
+        if (isSessionDeleted(sessionId)) return;
         await addProjectFile(user.uid, chosen.id, f, true).catch(() => undefined);
       }
+      if (isSessionDeleted(sessionId)) return;
       await createSession(
         user.uid,
         chosen.id,
@@ -267,6 +298,10 @@ function NewResearchContent() {
         memoryEnabled,
         sessionId
       );
+      if (isSessionDeleted(sessionId)) {
+        await deleteSession(user.uid, chosen.id, sessionId).catch(() => undefined);
+        return;
+      }
       await addSessionMessage(
         user.uid,
         chosen.id,
@@ -281,29 +316,39 @@ function NewResearchContent() {
         },
         firstMsgId
       );
+      if (isSessionDeleted(sessionId)) {
+        await deleteSession(user.uid, chosen.id, sessionId).catch(() => undefined);
+      }
     })().catch((err) => {
       console.error("Background session persist error:", err);
     });
 
-    // Silently update URL without triggering a slow Next.js route unmount/compile
-    if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", `/projects/${chosen.id}/sessions/${sessionId}`);
-    }
-
-    setActiveChat({
-      projectId: chosen.id,
-      sessionId,
-      session: optSession,
-      messages: [optFirstMsg],
-      autoRun: {
-        text: userContent,
-        files,
-        persistPromise,
-      },
-    });
+    // Trigger the cool warp-teleport animation from center to bottom dock
+    setLaunchingTeleport(true);
+    if (teleportTimerRef.current) clearTimeout(teleportTimerRef.current);
+    teleportTimerRef.current = setTimeout(() => {
+      if (isSessionDeleted(sessionId)) {
+        setLaunchingTeleport(false);
+        return;
+      }
+      if (typeof window !== "undefined") {
+        window.history.replaceState(null, "", `/projects/${chosen.id}/sessions/${sessionId}`);
+      }
+      setActiveChat({
+        projectId: chosen.id,
+        sessionId,
+        session: optSession,
+        messages: [optFirstMsg],
+        autoRun: {
+          text: userContent,
+          files,
+          persistPromise,
+        },
+      });
+    }, 260);
   };
 
-  // Instant in-place chat takeover — zero screen transition delay!
+  // Instant in-place chat takeover with teleport dock landing!
   if (activeChat) {
     return (
       <SessionChatView
@@ -312,6 +357,7 @@ function NewResearchContent() {
         initialSession={activeChat.session}
         initialMessages={activeChat.messages}
         autoRunFirstTurn={activeChat.autoRun}
+        animateDockEntry={true}
       />
     );
   }
@@ -334,8 +380,8 @@ function NewResearchContent() {
           />
           <div className="relative z-10 w-full max-w-[880px]">
             <div
-              className="text-center mb-7 space-y-2.5 cm-enter"
-              style={{ animationDelay: "0ms" }}
+              className={`text-center mb-7 space-y-2.5 ${launchingTeleport ? "citemate-stage-exit" : "cm-enter"}`}
+              style={launchingTeleport ? undefined : { animationDelay: "0ms" }}
             >
               <h1 className="text-[32px] sm:text-[46px] leading-[1.08] tracking-[-0.03em] font-bold text-[var(--text-primary)]">
                 {greeting}
@@ -345,7 +391,10 @@ function NewResearchContent() {
               </p>
             </div>
 
-            <div className="relative z-30 cm-enter" style={{ animationDelay: "70ms" }}>
+            <div
+              className={`relative z-30 ${launchingTeleport ? "citemate-composer-teleport-out" : "cm-enter"}`}
+              style={launchingTeleport ? undefined : { animationDelay: "70ms" }}
+            >
               <ResearchComposer
                 config={config}
                 onChangeConfig={setConfig}
@@ -371,8 +420,8 @@ function NewResearchContent() {
             </div>
 
             <div
-              className="relative z-10 mt-9 flex flex-wrap items-center justify-center gap-4 sm:gap-5 cm-enter"
-              style={{ animationDelay: "140ms" }}
+              className={`relative z-10 mt-9 flex flex-wrap items-center justify-center gap-4 sm:gap-5 ${launchingTeleport ? "citemate-stage-exit" : "cm-enter"}`}
+              style={launchingTeleport ? undefined : { animationDelay: "140ms" }}
             >
               {[
                 { key: "reader" as const, label: "Smart Reader", icon: BookOpen },
@@ -400,8 +449,8 @@ function NewResearchContent() {
             </div>
 
             <div
-              className="relative z-10 mt-7 flex flex-wrap items-center justify-center gap-2 text-xs cm-enter"
-              style={{ animationDelay: "200ms" }}
+              className={`relative z-10 mt-7 flex flex-wrap items-center justify-center gap-2 text-xs ${launchingTeleport ? "citemate-stage-exit" : "cm-enter"}`}
+              style={launchingTeleport ? undefined : { animationDelay: "200ms" }}
             >
               <span className="text-[var(--text-muted)] mr-0.5">or start from</span>
               <button
@@ -431,8 +480,8 @@ function NewResearchContent() {
             </div>
 
             <p
-              className="text-center text-[11px] text-[var(--text-muted)] mt-7 cm-enter"
-              style={{ animationDelay: "260ms" }}
+              className={`text-center text-[11px] text-[var(--text-muted)] mt-7 ${launchingTeleport ? "citemate-stage-exit" : "cm-enter"}`}
+              style={launchingTeleport ? undefined : { animationDelay: "260ms" }}
             >
               <kbd className="font-mono px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--surface)]/80 text-[10px]">Enter</kbd> to send · <kbd className="font-mono px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--surface)]/80 text-[10px]">Shift+Enter</kbd> for new line · OpenAlex, MDPI, UN Stats &amp; World Bank
             </p>

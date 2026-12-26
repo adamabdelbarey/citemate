@@ -9,6 +9,7 @@ import {
   BarChart3,
   BookOpen,
   Brain,
+  Bug,
   Check,
   Copy,
   FileText,
@@ -25,6 +26,7 @@ import {
 } from "lucide-react";
 import { AmbientParticles } from "@/components/chat/ambient-particles";
 import { BrandMark } from "@/components/layout/brand-mark";
+import { BugReportModal } from "@/components/layout/bug-report-modal";
 import { useAuth, useTheme } from "@/components/providers";
 
 const EXAMPLE_PROMPTS = [
@@ -51,6 +53,7 @@ export default function LandingPage() {
   const { theme, toggleTheme } = useTheme();
   const [prompt, setPrompt] = useState("");
   const [deepResearch, setDeepResearch] = useState(false);
+  const [bugReportOpen, setBugReportOpen] = useState(false);
 
   const launchQuery = (rawPrompt?: string, forceDeep?: boolean) => {
     const clean = (rawPrompt ?? prompt).trim();
@@ -68,10 +71,13 @@ export default function LandingPage() {
       {/* Floating Glass Pill Navbar */}
       <header className="sticky top-0 z-40 px-3 sm:px-6 pt-3 pb-2 pointer-events-none">
         <div className="pointer-events-auto mx-auto max-w-[1160px] h-14 px-4 sm:px-5 rounded-full border border-[var(--border-strong)] bg-[var(--surface)]/85 backdrop-blur-xl shadow-[0_12px_36px_-18px_rgba(0,0,0,0.28)] flex items-center justify-between gap-4">
-          <Link href="/" className="flex items-center gap-2.5 shrink-0">
+          <Link href="/" className="flex items-center gap-2 shrink-0">
             <BrandMark className="h-7 w-7" />
             <span className="font-bold text-[16px] tracking-tight text-[var(--text-primary)]">
               CiteMate
+            </span>
+            <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-semibold uppercase tracking-wide">
+              Beta
             </span>
           </Link>
 
@@ -565,23 +571,38 @@ export default function LandingPage() {
       {/* Clean Minimal Footer */}
       <footer className="border-t border-[var(--border)] py-8">
         <div className="mx-auto max-w-[1160px] px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[var(--text-muted)]">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap justify-center sm:justify-start">
             <BrandMark className="h-5 w-5" />
             <span className="font-medium text-[var(--text-secondary)]">CiteMate</span>
+            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-semibold uppercase tracking-wide">
+              Beta
+            </span>
             <span>· Verified Academic Research Workspace</span>
           </div>
-          <div className="flex items-center gap-2">
-            <img
-              src="/adam.png"
-              alt="Adam"
-              width={18}
-              height={18}
-              className="h-[18px] w-[18px] rounded-full object-cover ring-1 ring-[var(--border-strong)]"
-            />
-            <span>Made by Adam</span>
+          <div className="flex items-center gap-4 flex-wrap justify-center">
+            <button
+              type="button"
+              onClick={() => setBugReportOpen(true)}
+              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            >
+              <Bug className="h-3.5 w-3.5 text-amber-500" />
+              <span>Beta — Report a bug</span>
+            </button>
+            <div className="flex items-center gap-2">
+              <img
+                src="/adam.png"
+                alt="Adam"
+                width={18}
+                height={18}
+                className="h-[18px] w-[18px] rounded-full object-cover ring-1 ring-[var(--border-strong)]"
+              />
+              <span>Made by Adam</span>
+            </div>
           </div>
         </div>
       </footer>
+
+      <BugReportModal open={bugReportOpen} onClose={() => setBugReportOpen(false)} />
     </div>
   );
 }

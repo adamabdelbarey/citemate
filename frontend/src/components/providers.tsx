@@ -21,6 +21,13 @@ import {
 import { auth, googleProvider } from "@/lib/firebase";
 import { SplashScreen } from "@/components/layout/splash-screen";
 import {
+  applyPaletteToDocument,
+  BUILTIN_THEME_PRESETS,
+  createCustomThemePreset,
+  type ColorSchemeMode,
+  type ThemePreset,
+} from "@/lib/theme-presets";
+import {
   ensureGeneralProject,
   ensureUserProfile,
   type UserProfileDoc,
@@ -43,13 +50,33 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+interface CustomThemeRecord {
+  id: string;
+  name: string;
+  accentHex: string;
+}
+
 interface ThemeContextValue {
   theme: "light" | "dark";
+  colorScheme: ColorSchemeMode;
+  setColorScheme: (scheme: ColorSchemeMode) => void;
   toggleTheme: () => void;
   setTheme: (mode: "light" | "dark") => void;
+  lightThemeId: string;
+  darkThemeId: string;
+  setLightThemeId: (id: string) => void;
+  setDarkThemeId: (id: string) => void;
+  themes: ThemePreset[];
+  addCustomTheme: (name: string, accentHex: string) => ThemePreset;
+  deleteCustomTheme: (id: string) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
+
+const LS_COLOR_SCHEME = "citemate_color_scheme";
+const LS_LIGHT_THEME = "citemate_light_theme";
+const LS_DARK_THEME = "citemate_dark_theme";
+const LS_CUSTOM_THEMES = "citemate_custom_themes";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
@@ -67,25 +94,151 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [user, setUser] = useState<UserProfileDoc | null>(null);
   const [loading, setLoading] = useState(true);
-  const [theme, setThemeState] = useState<"light" | "dark">("dark");
+
+  const [colorScheme, setColorSchemeState] = useState<ColorSchemeMode>("dark");
+  const [systemPrefersDark, setSystemPrefersDark] = useState(true);
+  const [lightThemeId, setLightThemeIdState] = useState<string>("citemate");
+  const [darkThemeId, setDarkThemeIdState] = useState<string>("citemate");
+  const [customRecords, setCustomRecords] = useState<CustomThemeRecord[]>([]);
 
   useEffect(() => {
-    const saved = localStorage.getItem("citemate_theme");
-    const initial: "light" | "dark" =
-      saved === "light" || saved === "dark" ? saved : "dark";
-    setThemeState(initial);
-    document.documentElement.classList.toggle("dark", initial === "dark");
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (mq) {
+      setSystemPrefersDark(mq.matches);
+      const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+      mq.addEventListener?.("change", onChange);
+      return () => mq.removeEventListener?.("change", onChange);
+    }
   }, []);
 
-  const setTheme = useCallback((mode: "light" | "dark") => {
-    setThemeState(mode);
-    localStorage.setItem("citemate_theme", mode);
-    document.documentElement.classList.toggle("dark", mode === "dark");
+  useEffect(() => {
+    try {
+      const savedScheme = localStorage.getItem(LS_COLOR_SCHEME);
+      const legacyTheme = localStorage.getItem("citemate_theme");
+      if (savedScheme === "system" || savedScheme === "light" || savedScheme === "dark") {
+        setColorSchemeState(savedScheme);
+      } else if (legacyTheme === "light" || legacyTheme === "dark") {
+        setColorSchemeState(legacyTheme);
+      } else {
+        setColorSchemeState("dark");
+      }
+
+      const savedLight = localStorage.getItem(LS_LIGHT_THEME);
+      if (savedLight) setLightThemeIdState(savedLight);
+
+      const savedDark = localStorage.getItem(LS_DARK_THEME);
+      if (savedDark) setDarkThemeIdState(savedDark);
+
+      const savedCustom = localStorage.getItem(LS_CUSTOM_THEMES);
+      if (savedCustom) {
+        const parsed = JSON.parse(savedCustom);
+        if (Array.isArray(parsed)) {
+          setCustomRecords(
+            parsed.filter(
+              (c: any) =>
+                c && typeof c.id === "string" && typeof c.name === "string" && typeof c.accentHex === "string"
+            )
+          );
+        }
+      }
+    } catch {
+      // ignore localStorage errors
+    }
   }, []);
+
+  const themes = useMemo<ThemePreset[]>(() => {
+    const customPresets = customRecords.map((r) =>
+      createCustomThemePreset(r.id, r.name, r.accentHex)
+    );
+    return [...BUILTIN_THEME_PRESETS, ...customPresets];
+  }, [customRecords]);
+
+  const theme: "light" | "dark" =
+    colorScheme === "system" ? (systemPrefersDark ? "dark" : "light") : colorScheme;
+
+  useEffect(() => {
+    const activeId = theme === "dark" ? darkThemeId : lightThemeId;
+    const preset = themes.find((t) => t.id === activeId) || BUILTIN_THEME_PRESETS[0];
+    const palette = theme === "dark" ? preset.dark : preset.light;
+    applyPaletteToDocument(theme, palette);
+  }, [theme, lightThemeId, darkThemeId, themes]);
+
+  const setColorScheme = useCallback((scheme: ColorSchemeMode) => {
+    setColorSchemeState(scheme);
+    try {
+      localStorage.setItem(LS_COLOR_SCHEME, scheme);
+      if (scheme === "light" || scheme === "dark") {
+        localStorage.setItem("citemate_theme", scheme);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const setTheme = useCallback(
+    (mode: "light" | "dark") => {
+      setColorScheme(mode);
+    },
+    [setColorScheme]
+  );
 
   const toggleTheme = useCallback(() => {
-    setTheme(theme === "dark" ? "light" : "dark");
-  }, [theme, setTheme]);
+    setColorScheme(theme === "dark" ? "light" : "dark");
+  }, [theme, setColorScheme]);
+
+  const setLightThemeId = useCallback((id: string) => {
+    setLightThemeIdState(id);
+    try {
+      localStorage.setItem(LS_LIGHT_THEME, id);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const setDarkThemeId = useCallback((id: string) => {
+    setDarkThemeIdState(id);
+    try {
+      localStorage.setItem(LS_DARK_THEME, id);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const addCustomTheme = useCallback((name: string, accentHex: string) => {
+    const id = `custom_${Date.now().toString(36)}`;
+    const record: CustomThemeRecord = {
+      id,
+      name: name.trim() || "Custom",
+      accentHex,
+    };
+    setCustomRecords((prev) => {
+      const next = [...prev, record];
+      try {
+        localStorage.setItem(LS_CUSTOM_THEMES, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    return createCustomThemePreset(id, record.name, accentHex);
+  }, []);
+
+  const deleteCustomTheme = useCallback(
+    (id: string) => {
+      setCustomRecords((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        try {
+          localStorage.setItem(LS_CUSTOM_THEMES, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      if (lightThemeId === id) setLightThemeId("citemate");
+      if (darkThemeId === id) setDarkThemeId("citemate");
+    },
+    [lightThemeId, darkThemeId, setLightThemeId, setDarkThemeId]
+  );
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
@@ -210,8 +363,34 @@ export function Providers({ children }: { children: React.ReactNode }) {
   );
 
   const themeValue = useMemo(
-    () => ({ theme, toggleTheme, setTheme }),
-    [theme, toggleTheme, setTheme]
+    () => ({
+      theme,
+      colorScheme,
+      setColorScheme,
+      toggleTheme,
+      setTheme,
+      lightThemeId,
+      darkThemeId,
+      setLightThemeId,
+      setDarkThemeId,
+      themes,
+      addCustomTheme,
+      deleteCustomTheme,
+    }),
+    [
+      theme,
+      colorScheme,
+      setColorScheme,
+      toggleTheme,
+      setTheme,
+      lightThemeId,
+      darkThemeId,
+      setLightThemeId,
+      setDarkThemeId,
+      themes,
+      addCustomTheme,
+      deleteCustomTheme,
+    ]
   );
 
   return (

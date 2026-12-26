@@ -6,12 +6,17 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
   writeBatch,
+  type CollectionReference,
+  type DocumentReference,
+  type Unsubscribe,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { stripUndefined } from "@/lib/firestore-db";
@@ -51,6 +56,13 @@ export interface UnifiedPaperDoc {
   updatedAt?: any;
 }
 
+export type AnnotationStatus = "open" | "resolved";
+
+export interface AnnotationMention {
+  uid: string;
+  name: string;
+}
+
 export interface PaperAnnotationDoc {
   id: string;
   paperId: string;
@@ -61,8 +73,36 @@ export interface PaperAnnotationDoc {
   color: string;
   rects: NormalizedRect[];
   linkedClaimId: string | null;
+  tags?: string[];
+  status?: AnnotationStatus;
+  resolvedBy?: { uid: string; name: string } | null;
+  resolvedAt?: any;
+  reactions?: Record<string, string[]>;
+  mentions?: AnnotationMention[];
+  authorUid?: string | null;
+  authorName?: string | null;
+  authorPhoto?: string | null;
+  replyCount?: number;
   createdAt?: any;
+  updatedAt?: any;
 }
+
+export interface AnnotationReplyDoc {
+  id: string;
+  annotationId: string;
+  text: string;
+  authorUid: string;
+  authorName: string;
+  authorPhoto?: string | null;
+  mentions?: AnnotationMention[];
+  reactions?: Record<string, string[]>;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export type AnnotationScope =
+  | { mode: "project"; uid: string; projectId: string }
+  | { mode: "remote"; shareId: string };
 
 export interface StoredClaimDoc {
   id: string;
@@ -321,27 +361,255 @@ export async function loadPaperPageVisuals(
   return map;
 }
 
-// --- Annotations (Highlights, Bookmarks, Notes) ---
-export async function addPaperAnnotation(
-  uid: string,
-  projectId: string,
+// --- Annotations (Highlights, Bookmarks, Notes, Collaborative Threads) ---
+function getAnnotationsCollection(scope: AnnotationScope, paperId: string): CollectionReference {
+  if (scope.mode === "remote") {
+    return collection(db, "remoteChats", scope.shareId, "papers", paperId, "annotations");
+  }
+  return collection(db, "users", scope.uid, "projects", scope.projectId, "papers", paperId, "annotations");
+}
+
+function getAnnotationDocRef(scope: AnnotationScope, paperId: string, annotationId: string): DocumentReference {
+  if (scope.mode === "remote") {
+    return doc(db, "remoteChats", scope.shareId, "papers", paperId, "annotations", annotationId);
+  }
+  return doc(db, "users", scope.uid, "projects", scope.projectId, "papers", paperId, "annotations", annotationId);
+}
+
+function getRepliesCollection(scope: AnnotationScope, paperId: string, annotationId: string): CollectionReference {
+  if (scope.mode === "remote") {
+    return collection(db, "remoteChats", scope.shareId, "papers", paperId, "annotations", annotationId, "replies");
+  }
+  return collection(
+    db,
+    "users",
+    scope.uid,
+    "projects",
+    scope.projectId,
+    "papers",
+    paperId,
+    "annotations",
+    annotationId,
+    "replies"
+  );
+}
+
+export function subscribeScopedAnnotations(
+  scope: AnnotationScope,
   paperId: string,
-  input: Omit<PaperAnnotationDoc, "id" | "paperId" | "createdAt">
+  onChange: (annotations: PaperAnnotationDoc[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(getAnnotationsCollection(scope, paperId), orderBy("createdAt", "desc"));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<PaperAnnotationDoc, "id">),
+      }));
+      onChange(list);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function addScopedAnnotation(
+  scope: AnnotationScope,
+  paperId: string,
+  input: Omit<PaperAnnotationDoc, "id" | "paperId" | "createdAt" | "updatedAt">
 ): Promise<PaperAnnotationDoc> {
-  const ref = doc(collection(db, "users", uid, "projects", projectId, "papers", paperId, "annotations"));
+  const ref = doc(getAnnotationsCollection(scope, paperId));
   const data = stripUndefined({
     paperId,
     type: input.type,
     pageNumber: input.pageNumber,
     selectedText: (input.selectedText || "").slice(0, 6000),
     noteText: (input.noteText || "").slice(0, 8000),
-    color: input.color || "#5279F5",
+    color: input.color || "#1A8BFF",
     rects: input.rects || [],
     linkedClaimId: input.linkedClaimId || null,
+    tags: (input.tags || []).slice(0, 12),
+    status: input.status || "open",
+    resolvedBy: input.resolvedBy || null,
+    resolvedAt: input.resolvedAt || null,
+    reactions: input.reactions || {},
+    mentions: (input.mentions || []).slice(0, 20),
+    authorUid: input.authorUid || (scope.mode === "project" ? scope.uid : null),
+    authorName: input.authorName || null,
+    authorPhoto: input.authorPhoto || null,
+    replyCount: input.replyCount ?? 0,
     createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
   });
   await setDoc(ref, data);
-  return { id: ref.id, ...data, createdAt: new Date().toISOString() };
+  return { id: ref.id, ...data, createdAt: new Date().toISOString() } as PaperAnnotationDoc;
+}
+
+export async function updateScopedAnnotation(
+  scope: AnnotationScope,
+  paperId: string,
+  annotationId: string,
+  patch: Partial<
+    Pick<
+      PaperAnnotationDoc,
+      "selectedText" | "noteText" | "color" | "pageNumber" | "tags" | "status" | "resolvedBy" | "resolvedAt" | "reactions" | "mentions"
+    >
+  >
+): Promise<void> {
+  const ref = getAnnotationDocRef(scope, paperId, annotationId);
+  await updateDoc(ref, stripUndefined({ ...patch, updatedAt: serverTimestamp() }));
+}
+
+export async function deleteScopedAnnotation(
+  scope: AnnotationScope,
+  paperId: string,
+  annotationId: string
+): Promise<void> {
+  await deleteDoc(getAnnotationDocRef(scope, paperId, annotationId));
+}
+
+export async function toggleScopedAnnotationResolution(
+  scope: AnnotationScope,
+  paperId: string,
+  annotation: PaperAnnotationDoc,
+  actor: { uid: string; name: string }
+): Promise<void> {
+  const nextStatus: AnnotationStatus = annotation.status === "resolved" ? "open" : "resolved";
+  await updateDoc(
+    getAnnotationDocRef(scope, paperId, annotation.id),
+    stripUndefined({
+      status: nextStatus,
+      resolvedBy: nextStatus === "resolved" ? actor : null,
+      resolvedAt: nextStatus === "resolved" ? serverTimestamp() : null,
+      updatedAt: serverTimestamp(),
+    })
+  );
+}
+
+export async function toggleScopedAnnotationReaction(
+  scope: AnnotationScope,
+  paperId: string,
+  annotation: PaperAnnotationDoc,
+  emoji: string,
+  actorUid: string
+): Promise<void> {
+  const current = { ...(annotation.reactions || {}) };
+  const list = new Set(current[emoji] || []);
+  if (list.has(actorUid)) list.delete(actorUid);
+  else list.add(actorUid);
+  if (list.size === 0) {
+    delete current[emoji];
+  } else {
+    current[emoji] = Array.from(list);
+  }
+  await updateDoc(
+    getAnnotationDocRef(scope, paperId, annotation.id),
+    stripUndefined({
+      reactions: current,
+      updatedAt: serverTimestamp(),
+    })
+  );
+}
+
+export function subscribeAnnotationReplies(
+  scope: AnnotationScope,
+  paperId: string,
+  annotationId: string,
+  onChange: (replies: AnnotationReplyDoc[]) => void
+): Unsubscribe {
+  const q = query(getRepliesCollection(scope, paperId, annotationId), orderBy("createdAt", "asc"));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onChange(
+        snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<AnnotationReplyDoc, "id">),
+        }))
+      );
+    },
+    () => {
+      // ignore listener errors
+    }
+  );
+}
+
+export async function addAnnotationReply(
+  scope: AnnotationScope,
+  paperId: string,
+  annotationId: string,
+  input: {
+    text: string;
+    authorUid: string;
+    authorName: string;
+    authorPhoto?: string | null;
+    mentions?: AnnotationMention[];
+  }
+): Promise<AnnotationReplyDoc> {
+  const ref = doc(getRepliesCollection(scope, paperId, annotationId));
+  const payload = stripUndefined({
+    annotationId,
+    text: input.text.trim().slice(0, 5000),
+    authorUid: input.authorUid,
+    authorName: input.authorName,
+    authorPhoto: input.authorPhoto || null,
+    mentions: (input.mentions || []).slice(0, 20),
+    reactions: {},
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await setDoc(ref, payload);
+  await updateDoc(getAnnotationDocRef(scope, paperId, annotationId), {
+    replyCount: increment(1),
+    updatedAt: serverTimestamp(),
+  }).catch(() => undefined);
+  return { id: ref.id, ...payload, createdAt: new Date().toISOString() } as AnnotationReplyDoc;
+}
+
+export async function deleteAnnotationReply(
+  scope: AnnotationScope,
+  paperId: string,
+  annotationId: string,
+  replyId: string
+): Promise<void> {
+  await deleteDoc(doc(getRepliesCollection(scope, paperId, annotationId), replyId));
+  await updateDoc(getAnnotationDocRef(scope, paperId, annotationId), {
+    replyCount: increment(-1),
+    updatedAt: serverTimestamp(),
+  }).catch(() => undefined);
+}
+
+export async function toggleReplyReaction(
+  scope: AnnotationScope,
+  paperId: string,
+  annotationId: string,
+  reply: AnnotationReplyDoc,
+  emoji: string,
+  actorUid: string
+): Promise<void> {
+  const current = { ...(reply.reactions || {}) };
+  const list = new Set(current[emoji] || []);
+  if (list.has(actorUid)) list.delete(actorUid);
+  else list.add(actorUid);
+  if (list.size === 0) delete current[emoji];
+  else current[emoji] = Array.from(list);
+  await updateDoc(
+    doc(getRepliesCollection(scope, paperId, annotationId), reply.id),
+    stripUndefined({
+      reactions: current,
+      updatedAt: serverTimestamp(),
+    })
+  );
+}
+
+export async function addPaperAnnotation(
+  uid: string,
+  projectId: string,
+  paperId: string,
+  input: Omit<PaperAnnotationDoc, "id" | "paperId" | "createdAt">
+): Promise<PaperAnnotationDoc> {
+  return addScopedAnnotation({ mode: "project", uid, projectId }, paperId, input);
 }
 
 export async function listPaperAnnotations(
@@ -362,10 +630,9 @@ export async function updatePaperAnnotation(
   projectId: string,
   paperId: string,
   annotationId: string,
-  patch: Partial<Pick<PaperAnnotationDoc, "selectedText" | "noteText" | "color" | "pageNumber">>
+  patch: Partial<Pick<PaperAnnotationDoc, "selectedText" | "noteText" | "color" | "pageNumber" | "tags" | "status">>
 ): Promise<void> {
-  const ref = doc(db, "users", uid, "projects", projectId, "papers", paperId, "annotations", annotationId);
-  await updateDoc(ref, stripUndefined(patch));
+  return updateScopedAnnotation({ mode: "project", uid, projectId }, paperId, annotationId, patch);
 }
 
 export async function deletePaperAnnotation(
@@ -374,9 +641,7 @@ export async function deletePaperAnnotation(
   paperId: string,
   annotationId: string
 ): Promise<void> {
-  await deleteDoc(
-    doc(db, "users", uid, "projects", projectId, "papers", paperId, "annotations", annotationId)
-  );
+  return deleteScopedAnnotation({ mode: "project", uid, projectId }, paperId, annotationId);
 }
 
 // --- Cached Research Quality Reports ---

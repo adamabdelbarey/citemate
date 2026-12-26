@@ -146,8 +146,18 @@ export function ResearchComposer({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const liveTranscribeTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const liveTranscribeInFlightRef = useRef(false);
+  const lastTranscribedChunksRef = useRef(0);
   const baseVoiceTextRef = useRef("");
   const liveVoiceTextRef = useRef("");
+
+  const clearLiveTranscribeTimer = () => {
+    if (liveTranscribeTimerRef.current) {
+      clearInterval(liveTranscribeTimerRef.current);
+      liveTranscribeTimerRef.current = null;
+    }
+  };
 
   const releaseMicStream = () => {
     const s = mediaStreamRef.current;
@@ -166,6 +176,7 @@ export function ResearchComposer({
 
   const stopAllAudio = () => {
     wantListeningRef.current = false;
+    clearLiveTranscribeTimer();
     const rec = recognitionRef.current;
     recognitionRef.current = null;
     if (rec) {
@@ -197,6 +208,16 @@ export function ResearchComposer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const blobToBase64 = async (blob: Blob): Promise<string> => {
+    const buf = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(binary);
+  };
+
   const startMediaRecorderFallback = async (existingStream?: MediaStream | null) => {
     try {
       const stream = existingStream || (await navigator.mediaDevices.getUserMedia({ audio: true }));
@@ -210,63 +231,94 @@ export function ResearchComposer({
             : "";
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       audioChunksRef.current = [];
+      lastTranscribedChunksRef.current = 0;
+      liveTranscribeInFlightRef.current = false;
       mediaRecorderRef.current = recorder;
+
+      const apiKey = user ? await getUserGeminiKey(user.uid).catch(() => null) : null;
+      if (!apiKey) {
+        releaseMicStream();
+        setError(
+          user
+            ? "Connect your API key in Settings for voice transcription on this browser."
+            : "Sign in and connect your API key to transcribe audio."
+        );
+        setIsListening(false);
+        return;
+      }
+
+      const transcribeAccumulated = async (isFinal: boolean) => {
+        if (liveTranscribeInFlightRef.current && !isFinal) return;
+        const count = audioChunksRef.current.length;
+        if (count === 0) return;
+        if (!isFinal && count <= lastTranscribedChunksRef.current) return;
+
+        const snapshot = [...audioChunksRef.current];
+        const blob = new Blob(snapshot, { type: recorder.mimeType || "audio/webm" });
+        if (blob.size < 350) return;
+
+        liveTranscribeInFlightRef.current = true;
+        if (isFinal) setIsTranscribing(true);
+        try {
+          const b64 = await blobToBase64(blob);
+          const transcript = await transcribeAudioWithGemini(
+            apiKey,
+            b64,
+            (blob.type || "audio/webm").split(";")[0]
+          );
+          if (transcript && (wantListeningRef.current || isFinal)) {
+            lastTranscribedChunksRef.current = snapshot.length;
+            liveVoiceTextRef.current = transcript;
+            const base = baseVoiceTextRef.current;
+            setText(base ? `${base} ${transcript}` : transcript);
+          } else if (isFinal && !liveVoiceTextRef.current) {
+            setError("Could not transcribe speech. Try speaking closer to the microphone.");
+          }
+        } catch {
+          if (isFinal && !liveVoiceTextRef.current) {
+            setError("Audio transcription failed. Check your connection and try again.");
+          }
+        } finally {
+          liveTranscribeInFlightRef.current = false;
+          if (isFinal) {
+            releaseMicStream();
+            setIsTranscribing(false);
+            textareaRef.current?.focus();
+          }
+        }
+      };
 
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
       };
 
       recorder.onstop = async () => {
-        // Immediately disable & release microphone hardware tracks the instant recording ends
+        clearLiveTranscribeTimer();
         releaseMicStream();
         mediaRecorderRef.current = null;
         setIsListening(false);
 
-        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        const hasUntranscribed = audioChunksRef.current.length > lastTranscribedChunksRef.current;
+        if (hasUntranscribed) {
+          await transcribeAccumulated(true);
+        } else {
+          textareaRef.current?.focus();
+        }
         audioChunksRef.current = [];
-        if (blob.size < 250) return;
-
-        if (!user) {
-          setError("Sign in and connect your API key to transcribe audio.");
-          return;
-        }
-        setIsTranscribing(true);
-        try {
-          const apiKey = await getUserGeminiKey(user.uid);
-          if (!apiKey) {
-            setError("Connect your API key in Settings for voice transcription on this browser.");
-            return;
-          }
-          const buf = await blob.arrayBuffer();
-          const bytes = new Uint8Array(buf);
-          let binary = "";
-          for (let i = 0; i < bytes.length; i += 0x8000) {
-            binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-          }
-          const b64 = btoa(binary);
-          const transcript = await transcribeAudioWithGemini(
-            apiKey,
-            b64,
-            (blob.type || "audio/webm").split(";")[0]
-          );
-          if (transcript) {
-            const base = baseVoiceTextRef.current;
-            setText(base ? `${base} ${transcript}` : transcript);
-            textareaRef.current?.focus();
-          } else {
-            setError("Could not transcribe speech. Try speaking closer to the microphone.");
-          }
-        } catch {
-          setError("Audio transcription failed. Check your connection and try again.");
-        } finally {
-          releaseMicStream();
-          setIsTranscribing(false);
-        }
       };
 
-      recorder.start(250);
+      recorder.start(350);
+      wantListeningRef.current = true;
       setIsListening(true);
+
+      // Stream live rolling transcriptions while the user is speaking!
+      clearLiveTranscribeTimer();
+      liveTranscribeTimerRef.current = setInterval(() => {
+        if (!wantListeningRef.current) return;
+        transcribeAccumulated(false);
+      }, 2000);
     } catch {
+      clearLiveTranscribeTimer();
       releaseMicStream();
       setError("Microphone access was denied. Allow mic permission in your browser settings.");
       setIsListening(false);
@@ -667,12 +719,12 @@ export function ResearchComposer({
         )}
 
         {(isListening || isTranscribing) && (
-          <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-[#1A8BFF]/25 bg-[var(--accent-soft)] px-3 py-1.5 text-xs text-[var(--accent-ink)]">
-            <span className={cn("h-2 w-2 rounded-full", isListening ? "bg-rose-500 animate-pulse" : "bg-[#1A8BFF] animate-ping")} />
+          <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-3 py-1.5 text-xs text-[var(--accent-ink)]">
+            <span className={cn("h-2 w-2 rounded-full", isListening ? "bg-rose-500 animate-pulse" : "bg-[var(--accent)] animate-ping")} />
             <span>
               {isTranscribing
-                ? "Transcribing your voice (microphone disabled)..."
-                : "Listening — tap mic again to stop & release microphone"}
+                ? "Finalizing transcript..."
+                : "Listening — transcribing your voice in real time (tap mic to stop)"}
             </span>
           </div>
         )}
