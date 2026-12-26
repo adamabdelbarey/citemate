@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Check, Clock, Copy, FileText, Laptop, Loader2, Radio, Smartphone, Sparkles, X } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
+import { BrandMark } from "@/components/layout/brand-mark";
+import { MarkdownRenderer } from "@/components/chat/markdown-renderer";
 import { isMobileOrTabletDevice } from "@/components/layout/desktop-only-gate";
 import { DATABASE_OPTIONS, ResearchComposer } from "@/components/chat/research-composer";
 import { SessionPaperCard } from "@/components/chat/session-paper-card";
@@ -529,7 +531,7 @@ export default function RemoteChatPage() {
                           </p>
                         )}
                         <div className="rounded-2xl rounded-br-sm bg-[#101827] text-white dark:bg-[#182438] dark:border dark:border-[var(--border-strong)] px-4 py-3 text-sm leading-relaxed space-y-2">
-                          <p className="whitespace-pre-wrap">{msg.content}</p>
+                          <MarkdownRenderer content={msg.content} variant="user" />
                           {msg.attachedFiles && msg.attachedFiles.length > 0 && (
                             <div className="flex flex-wrap gap-1.5">
                               {msg.attachedFiles.map((af, idx) => (
@@ -545,16 +547,14 @@ export default function RemoteChatPage() {
                   ) : (
                     <div key={msg.id} className="space-y-3 animate-fade-rise">
                       <div className="flex items-center gap-2 text-xs font-medium">
-                        <div className="h-6 w-6 rounded-lg bg-[var(--accent-soft)] flex items-center justify-center text-[#5279F5]">
-                          <Sparkles className="h-3.5 w-3.5" strokeWidth={1.6} />
-                        </div>
+                        <BrandMark className="h-5 w-5" />
                         <span>CiteMate AI</span>
                       </div>
                       {msg.thinkingSteps && msg.thinkingSteps.length > 0 && (
                         <ThinkingTrace steps={msg.thinkingSteps} live={false} />
                       )}
-                      <div className="text-sm leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap">
-                        {renderBoldText(msg.content)}
+                      <div className="text-sm leading-relaxed text-[var(--text-secondary)]">
+                        <MarkdownRenderer content={msg.content} variant="assistant" />
                       </div>
                       {msg.papers && msg.papers.length > 0 && (
                         <div className="space-y-3 pt-1">

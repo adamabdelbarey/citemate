@@ -5,34 +5,46 @@ import Link from "next/link";
 import {
   AlertCircle,
   ArrowUp,
+  Bold,
   Brain,
   Calendar,
   Check,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Code,
   Database,
+  Eye,
   FileText,
   FolderKanban,
   FolderPlus,
   Globe,
+  Heading2,
+  Italic,
   KeyRound,
+  List,
   Loader2,
   Lock,
   Mic,
   MicOff,
   MoreVertical,
   Paperclip,
+  Pencil,
+  Quote,
   SlidersHorizontal,
   Sparkles,
   Square,
+  Table2,
   Target,
+  Type,
   X,
 } from "lucide-react";
+import { MarkdownRenderer } from "@/components/chat/markdown-renderer";
 import { useAuth } from "@/components/providers";
 import { transcribeAudioWithGemini } from "@/lib/ai-research-engine";
 import { readFullUploadedFile, type ExtractedFileResult } from "@/lib/file-reader";
 import { getUserGeminiKey, type ProjectDoc, type SessionConfig, type SessionIntention } from "@/lib/firestore-db";
+import { htmlTableToMarkdown, tsvToMarkdownTable } from "@/lib/markdown-utils";
 import { cn } from "@/lib/utils";
 
 type OpenMenu = null | "hub" | "project" | "intention" | "dates" | "databases" | "access" | "outputs";
@@ -140,6 +152,8 @@ export function ResearchComposer({
   const [files, setFiles] = useState<ExtractedFileResult[]>([]);
   const [readingFiles, setReadingFiles] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showFormatBar, setShowFormatBar] = useState(false);
+  const [previewMarkdown, setPreviewMarkdown] = useState(false);
 
   const recognitionRef = useRef<any>(null);
   const wantListeningRef = useRef(false);
@@ -540,6 +554,103 @@ export function ResearchComposer({
     }
   };
 
+  const applyMarkdownWrap = (before: string, after = "", placeholderText = "text") => {
+    const el = textareaRef.current;
+    setPreviewMarkdown(false);
+    if (!el) {
+      setText((prev) => `${prev}${before}${placeholderText}${after}`);
+      return;
+    }
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? text.length;
+    const selected = text.slice(start, end) || placeholderText;
+    const next = `${text.slice(0, start)}${before}${selected}${after}${text.slice(end)}`;
+    setText(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const selStart = start + before.length;
+      el.setSelectionRange(selStart, selStart + selected.length);
+    });
+  };
+
+  const applyLinePrefix = (prefix: string) => {
+    const el = textareaRef.current;
+    setPreviewMarkdown(false);
+    if (!el) {
+      setText((prev) => (prev ? `${prev}\n${prefix}` : prefix));
+      return;
+    }
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? text.length;
+    const lineStart = text.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const block = text.slice(lineStart, end);
+    const prefixed = block
+      ? block
+          .split("\n")
+          .map((l) => `${prefix}${l}`)
+          .join("\n")
+      : prefix;
+    const next = `${text.slice(0, lineStart)}${prefixed}${text.slice(end)}`;
+    setText(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = lineStart + prefixed.length;
+      el.setSelectionRange(pos, pos);
+    });
+  };
+
+  const insertMarkdownTable = () => {
+    const template =
+      "| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n| Value 1 | Value 2 | Value 3 |";
+    const el = textareaRef.current;
+    setPreviewMarkdown(false);
+    if (!el) {
+      setText((prev) => (prev.trim() ? `${prev}\n\n${template}\n` : `${template}\n`));
+      return;
+    }
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? text.length;
+    const lead = start > 0 && !text.slice(0, start).endsWith("\n\n")
+      ? text.slice(0, start).endsWith("\n")
+        ? "\n"
+        : "\n\n"
+      : "";
+    const trail = end < text.length && !text.slice(end).startsWith("\n") ? "\n\n" : "\n";
+    const insertion = `${lead}${template}${trail}`;
+    const next = `${text.slice(0, start)}${insertion}${text.slice(end)}`;
+    setText(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + lead.length + 2;
+      el.setSelectionRange(pos, pos + 8);
+    });
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const html = e.clipboardData?.getData("text/html") || "";
+    const plain = e.clipboardData?.getData("text/plain") || "";
+    const mdTable = htmlTableToMarkdown(html) || tsvToMarkdownTable(plain);
+    if (!mdTable) return;
+
+    e.preventDefault();
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const lead = start > 0 && !text.slice(0, start).endsWith("\n") ? "\n\n" : "";
+    const trail = end < text.length && !text.slice(end).startsWith("\n") ? "\n\n" : "";
+    const insertion = `${lead}${mdTable}${trail}`;
+    const next = `${text.slice(0, start)}${insertion}${text.slice(end)}`;
+    setText(next);
+    if (error) setError(null);
+    requestAnimationFrame(() => {
+      if (el) {
+        const pos = start + insertion.length;
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      }
+    });
+  };
+
   const handleSend = async () => {
     const trimmed = text.trim();
     if (!trimmed && !files.length && !quotes.length) return;
@@ -557,6 +668,7 @@ export function ResearchComposer({
     setFiles([]);
     setQuotes([]);
     setOpenMenu(null);
+    setPreviewMarkdown(false);
     setError(null);
     await onSubmit({ text: payloadText, files: payloadFiles });
   };
@@ -664,32 +776,152 @@ export function ResearchComposer({
           </div>
         )}
 
+        {/* Markdown Formatting Toolbar (like a compact MD editor) */}
+        {showFormatBar && (
+          <div className="mx-3 mt-2.5 px-2 py-1 rounded-xl border border-[var(--border)] bg-[var(--bg)]/85 flex items-center justify-between gap-1 flex-wrap animate-fade-rise">
+            <div className="flex items-center gap-0.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => applyMarkdownWrap("**", "**", "bold")}
+                title="Bold (Ctrl+B)"
+                className="h-7 w-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+              >
+                <Bold className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => applyMarkdownWrap("*", "*", "italic")}
+                title="Italic (Ctrl+I)"
+                className="h-7 w-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+              >
+                <Italic className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => applyMarkdownWrap("`", "`", "code")}
+                title="Inline code (Ctrl+E)"
+                className="h-7 w-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+              >
+                <Code className="h-3.5 w-3.5" />
+              </button>
+              <span className="h-4 w-px bg-[var(--border)] mx-1" />
+              <button
+                type="button"
+                onClick={() => applyLinePrefix("### ")}
+                title="Heading"
+                className="h-7 w-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+              >
+                <Heading2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => applyLinePrefix("- ")}
+                title="Bullet list"
+                className="h-7 w-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+              >
+                <List className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => applyLinePrefix("> ")}
+                title="Quote"
+                className="h-7 w-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+              >
+                <Quote className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={insertMarkdownTable}
+                title="Insert Markdown table (or paste from Excel/Sheets)"
+                className="inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+              >
+                <Table2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Table</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPreviewMarkdown((v) => !v)}
+              className={cn(
+                "inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer",
+                previewMarkdown
+                  ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+              )}
+              title={previewMarkdown ? "Back to editing" : "Preview formatted Markdown"}
+            >
+              {previewMarkdown ? (
+                <>
+                  <Pencil className="h-3 w-3" /> Edit
+                </>
+              ) : (
+                <>
+                  <Eye className="h-3 w-3" /> Preview
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
         <div className={cn(compact ? "px-4 pt-2.5 pb-1" : "px-5 pt-3.5 pb-2")}>
-          <textarea
-            ref={textareaRef}
-            autoFocus={autoFocus}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              if (error) setError(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                handleSend();
+          {previewMarkdown ? (
+            <div className="min-h-[72px] max-h-[240px] overflow-y-auto py-1 text-sm text-[var(--text-primary)]">
+              {text.trim() ? (
+                <MarkdownRenderer content={text} variant="assistant" />
+              ) : (
+                <p className="text-xs text-[var(--text-muted)] italic">
+                  Nothing to preview yet — switch back to Edit to type or paste a table.
+                </p>
+              )}
+            </div>
+          ) : (
+            <textarea
+              ref={textareaRef}
+              autoFocus={autoFocus}
+              dir="auto"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                if (error) setError(null);
+              }}
+              onPaste={handlePaste}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                  const k = e.key.toLowerCase();
+                  if (k === "b") {
+                    e.preventDefault();
+                    applyMarkdownWrap("**", "**", "bold");
+                    return;
+                  }
+                  if (k === "i") {
+                    e.preventDefault();
+                    applyMarkdownWrap("*", "*", "italic");
+                    return;
+                  }
+                  if (k === "e") {
+                    e.preventDefault();
+                    applyMarkdownWrap("`", "`", "code");
+                    return;
+                  }
+                }
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  handleSend();
+                }
+              }}
+              rows={compact ? 2 : 4}
+              placeholder={
+                isBusy
+                  ? "AI is working — type your next message to queue it..."
+                  : placeholder
               }
-            }}
-            rows={compact ? 2 : 4}
-            placeholder={
-              isBusy
-                ? "AI is working — type your next message to queue it..."
-                : placeholder
-            }
-            className={cn(
-              "w-full bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none leading-relaxed",
-              compact ? "text-sm" : "text-[15px] sm:text-base"
-            )}
-          />
+              className={cn(
+                "w-full bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none leading-relaxed",
+                compact ? "text-sm" : "text-[15px] sm:text-base"
+              )}
+            />
+          )}
         </div>
 
         {/* Attached full files pills */}
@@ -772,6 +1004,28 @@ export function ResearchComposer({
               ) : (
                 <Paperclip className="h-3.5 w-3.5" strokeWidth={1.7} />
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowFormatBar((v) => {
+                  const next = !v;
+                  if (!next) setPreviewMarkdown(false);
+                  return next;
+                });
+              }}
+              title="Markdown formatting & table editor"
+              aria-label="Toggle Markdown formatting toolbar"
+              aria-pressed={showFormatBar}
+              className={cn(
+                "inline-flex items-center justify-center h-8 w-8 rounded-full border transition-colors cursor-pointer shrink-0",
+                showFormatBar
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                  : "border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
+              )}
+            >
+              <Type className="h-3.5 w-3.5" strokeWidth={1.8} />
             </button>
 
             {onSelectProject && (

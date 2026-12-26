@@ -16,10 +16,12 @@ import {
   Trash2,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
+import { BrandMark } from "@/components/layout/brand-mark";
 import { AmbientParticles } from "@/components/chat/ambient-particles";
 import { ChatChartViewer } from "@/components/chat/chart-viewer";
 import { FadeRevealText } from "@/components/chat/fade-reveal-text";
 import { ChatImageGallery } from "@/components/chat/image-gallery";
+import { MarkdownRenderer } from "@/components/chat/markdown-renderer";
 import {
   DATABASE_OPTIONS,
   ResearchComposer,
@@ -174,8 +176,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
             : ""
         }`}
       >
-        <div className="max-w-[82%] min-w-0 rounded-2xl rounded-br-sm bg-[#101827] text-white dark:bg-[#182438] dark:border dark:border-[var(--border-strong)] px-4 py-3 text-sm leading-relaxed space-y-2 shadow-xs">
-          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{msg.content}</p>
+        <div className="max-w-[85%] min-w-0 rounded-2xl rounded-br-sm bg-[#101827] text-white dark:bg-[#182438] dark:border dark:border-[var(--border-strong)] px-4 py-3 text-sm leading-relaxed space-y-2 shadow-xs">
+          <MarkdownRenderer content={msg.content} variant="user" />
           {msg.attachedFiles && msg.attachedFiles.length > 0 && (
             <div className="flex flex-wrap gap-1.5 pt-1">
               {msg.attachedFiles.map((af, idx) => (
@@ -217,9 +219,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
       }`}
     >
       <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-primary)]">
-        <div className="h-6 w-6 rounded-lg bg-[var(--accent-soft)] flex items-center justify-center text-[#1A8BFF]">
-          <Sparkles className="h-3.5 w-3.5" strokeWidth={1.6} />
-        </div>
+        <BrandMark className="h-5 w-5" />
         <span>CiteMate</span>
       </div>
 
@@ -227,7 +227,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
         <ThinkingTrace steps={msg.thinkingSteps} live={false} />
       )}
 
-      <div className="text-sm leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap">
+      <div className="text-sm leading-relaxed text-[var(--text-secondary)]">
         <FadeRevealText text={msg.content} animate={animateReply} />
       </div>
 

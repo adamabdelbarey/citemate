@@ -323,7 +323,12 @@ export function AppShell({
         )}
         {!isSlim && (
           <div className="pt-1.5 mt-1 border-t border-[var(--border)]/70 px-2 flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
-            <div className="flex items-center gap-1.5 min-w-0">
+            <a
+              href="https://portfolio-adam-abdelbarey.vercel.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 min-w-0 hover:text-[var(--text-primary)] transition-colors"
+            >
               <img
                 src="/adam.png"
                 alt="Adam"
@@ -331,8 +336,8 @@ export function AppShell({
                 height={15}
                 className="h-[15px] w-[15px] rounded-full object-cover ring-1 ring-[var(--border-strong)] shrink-0"
               />
-              <span className="truncate">Made by Adam</span>
-            </div>
+              <span className="truncate hover:underline">Made by Adam</span>
+            </a>
             <span className="text-[9.5px] opacity-75 shrink-0">Beta</span>
           </div>
         )}

@@ -35,13 +35,12 @@ export function SplashScreen() {
       {/* Center Logo + Brand */}
       <div className="relative z-10 flex flex-col items-center gap-4 animate-fade-rise">
         <div className="relative">
-          <div className="absolute -inset-2 rounded-[26px] bg-[#1A8BFF]/25 blur-xl animate-pulse" />
           <img
-            src="/logo.png"
+            src="/logo.png?v=2"
             alt="CiteMate"
             width={76}
             height={76}
-            className="relative h-[76px] w-[76px] rounded-[20px] shadow-2xl object-contain"
+            className="relative h-[76px] w-[76px] object-contain"
           />
         </div>
         <div className="text-center space-y-1">
@@ -55,7 +54,12 @@ export function SplashScreen() {
       </div>
 
       {/* Bottom subtle credit: Made by Adam + small avatar */}
-      <div className="absolute bottom-7 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 text-[11px] text-slate-400/90">
+      <a
+        href="https://portfolio-adam-abdelbarey.vercel.app"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="absolute bottom-7 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 text-[11px] text-slate-400/90 hover:text-white transition-colors"
+      >
         <img
           src="/adam.png"
           alt="Adam"
@@ -64,7 +68,7 @@ export function SplashScreen() {
           className="h-5 w-5 rounded-full object-cover ring-1 ring-white/20"
         />
         <span className="tracking-wide font-medium">Made by Adam</span>
-      </div>
+      </a>
     </div>
   );
 }

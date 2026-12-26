@@ -307,7 +307,7 @@ export default function LandingPage() {
                   </div>
                   <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-1.5 text-[var(--text-secondary)]">
                     <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[#1A8BFF]">
-                      <Sparkles className="h-3 w-3" /> CiteMate
+                      <BrandMark className="h-3.5 w-3.5" /> CiteMate
                     </div>
                     <p className="leading-snug">
                       Highlighted on <strong className="text-[var(--text-primary)]">Page 4</strong> in green and added to your annotations.
@@ -588,7 +588,12 @@ export default function LandingPage() {
               <Bug className="h-3.5 w-3.5 text-amber-500" />
               <span>Beta — Report a bug</span>
             </button>
-            <div className="flex items-center gap-2">
+            <a
+              href="https://portfolio-adam-abdelbarey.vercel.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 hover:text-[var(--text-primary)] transition-colors"
+            >
               <img
                 src="/adam.png"
                 alt="Adam"
@@ -596,8 +601,8 @@ export default function LandingPage() {
                 height={18}
                 className="h-[18px] w-[18px] rounded-full object-cover ring-1 ring-[var(--border-strong)]"
               />
-              <span>Made by Adam</span>
-            </div>
+              <span className="hover:underline">Made by Adam</span>
+            </a>
           </div>
         </div>
       </footer>
