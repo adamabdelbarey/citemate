@@ -43,7 +43,7 @@ export function PetSettings() {
             <span>Floating Screen Companion</span>
           </h3>
           <p className="text-xs text-[var(--text-muted)] mt-1">
-            Enable an animated cartoony animal that floats around your workspace. Click it to pet or drag it anywhere!
+            Enable an animated cartoony animal with its own personality &amp; cozy home spot. Click it to pet, feed, play, or send to sleep!
           </p>
         </div>
 
@@ -95,7 +95,10 @@ export function PetSettings() {
                   {pet.name}
                 </p>
                 <p className="text-[10px] text-[var(--text-muted)] truncate">
-                  {pet.species}
+                  {pet.personalityTitle}
+                </p>
+                <p className="text-[9.5px] text-[var(--accent-ink)] truncate mt-0.5">
+                  {pet.homeSpot.label} · {pet.favoriteFood.emoji}
                 </p>
               </div>
             </button>

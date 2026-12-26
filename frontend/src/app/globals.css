@@ -875,6 +875,38 @@ textarea,
   animation: cmPetZzz 2.4s ease-out 1.6s infinite;
 }
 
+@keyframes cmPetEatBob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  45% { transform: translateY(3px) rotate(3deg); }
+}
+.cm-pet-eat-bob {
+  animation: cmPetEatBob 0.36s ease-in-out infinite;
+}
+
+@keyframes cmPetPlayBounce {
+  0%, 100% { transform: translateY(0) scale(1); }
+  30% { transform: translateY(-16px) scale(1.07, 0.94); }
+  65% { transform: translateY(2px) scale(0.95, 1.05); }
+}
+.cm-pet-play-bounce {
+  animation: cmPetPlayBounce 0.45s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes cmPetParticleDrift {
+  0% {
+    opacity: 0.92;
+    transform: translate3d(0, 0, 0) scale(0.85) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--cm-px, 0px), var(--cm-py, -26px), 0) scale(1.25) rotate(var(--cm-pr, 18deg));
+  }
+}
+.cm-pet-particle {
+  will-change: transform, opacity;
+  animation: cmPetParticleDrift var(--cm-pdur, 1.1s) ease-out forwards;
+}
+
 /* Prevent accidental horizontal overflow on narrow mobile screens */
 @media (max-width: 1023px) {
   html,

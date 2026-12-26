@@ -1,6 +1,101 @@
 "use client";
 
-import type { PetAnimalId, PetState } from "@/lib/pet-config";
+import type { PetAnimalId, PetBedKind, PetState } from "@/lib/pet-config";
+
+/**
+ * Cozy dedicated home / sleep spot SVG anchored in each animal's personal territory.
+ */
+export function PetHomeSpotArt({
+  bedKind,
+  occupied = false,
+  highlight = false,
+}: {
+  bedKind: PetBedKind;
+  occupied?: boolean;
+  highlight?: boolean;
+}) {
+  const glowClass = highlight
+    ? "drop-shadow-[0_0_12px_rgba(var(--accent-rgb),0.55)]"
+    : occupied
+      ? "drop-shadow-md"
+      : "opacity-80 drop-shadow-sm";
+
+  switch (bedKind) {
+    case "cushion":
+      return (
+        <svg width="96" height="44" viewBox="0 0 96 44" fill="none" className={glowClass}>
+          <ellipse cx="48" cy="34" rx="42" ry="8" fill="#0F172A" fillOpacity="0.16" />
+          <ellipse cx="48" cy="26" rx="40" ry="13" fill="#FDBA74" stroke="#7C2D12" strokeWidth="2" />
+          <ellipse cx="48" cy="23" rx="31" ry="8.5" fill="#FFF7ED" stroke="#EA580C" strokeWidth="1.4" strokeDasharray="4 3" />
+          <circle cx="48" cy="23" r="3" fill="#FB923C" fillOpacity="0.6" />
+        </svg>
+      );
+    case "rug":
+      return (
+        <svg width="102" height="44" viewBox="0 0 102 44" fill="none" className={glowClass}>
+          <ellipse cx="51" cy="34" rx="45" ry="8" fill="#0F172A" fillOpacity="0.14" />
+          <ellipse cx="51" cy="27" rx="43" ry="12" fill="#EF4444" stroke="#7F1D1D" strokeWidth="2" />
+          <ellipse cx="51" cy="26" rx="34" ry="8" fill="#FEF3C7" stroke="#F59E0B" strokeWidth="1.6" />
+          {/* Little snack bowl on side */}
+          <path d="M 80 28 L 83 36 L 94 36 L 97 28 Z" fill="#38BDF8" stroke="#0C4A6E" strokeWidth="1.6" strokeLinejoin="round" />
+          <ellipse cx="88.5" cy="28" rx="8.5" ry="2.5" fill="#7DD3FC" stroke="#0C4A6E" strokeWidth="1.4" />
+        </svg>
+      );
+    case "ice":
+      return (
+        <svg width="100" height="44" viewBox="0 0 100 44" fill="none" className={glowClass}>
+          <ellipse cx="50" cy="35" rx="43" ry="7.5" fill="#0284C7" fillOpacity="0.2" />
+          <path
+            d="M 10 26 L 22 17 L 78 16 L 90 25 L 82 35 L 18 35 Z"
+            fill="#BAE6FD"
+            stroke="#0369A1"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <path d="M 16 25 L 25 19 L 75 18.5 L 84 24.5 L 74 30 L 26 30 Z" fill="#F0F9FF" />
+          <path d="M 28 24 L 34 24 M 31 21 L 31 27" stroke="#38BDF8" strokeWidth="1.5" strokeLinecap="round" />
+          <path d="M 70 23 L 75 23 M 72.5 20.5 L 72.5 25.5" stroke="#38BDF8" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case "perch":
+      return (
+        <svg width="104" height="46" viewBox="0 0 104 46" fill="none" className={glowClass}>
+          {/* Wooden branch perch */}
+          <path
+            d="M 8 30 Q 48 24 96 29"
+            stroke="#78350F"
+            strokeWidth="9"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 8 29 Q 48 23 96 28"
+            stroke="#B45309"
+            strokeWidth="4.5"
+            strokeLinecap="round"
+          />
+          {/* Little sprouting leaves */}
+          <ellipse cx="16" cy="22" rx="7" ry="4" transform="rotate(-25 16 22)" fill="#22C55E" stroke="#14532D" strokeWidth="1.5" />
+          <ellipse cx="89" cy="22" rx="7" ry="4" transform="rotate(20 89 22)" fill="#4ADE80" stroke="#14532D" strokeWidth="1.5" />
+          {/* Tiny scholarly book resting on branch */}
+          <rect x="70" y="16" width="15" height="9" rx="2" fill="#8B5CF6" stroke="#241442" strokeWidth="1.5" />
+          <line x1="72" y1="20.5" x2="83" y2="20.5" stroke="#EDE9FE" strokeWidth="1.3" />
+        </svg>
+      );
+    case "den":
+    default:
+      return (
+        <svg width="100" height="44" viewBox="0 0 100 44" fill="none" className={glowClass}>
+          <ellipse cx="50" cy="35" rx="43" ry="7.5" fill="#0F172A" fillOpacity="0.16" />
+          <ellipse cx="50" cy="28" rx="40" ry="11.5" fill="#86EFAC" stroke="#166534" strokeWidth="2" />
+          <ellipse cx="50" cy="26" rx="29" ry="7.5" fill="#FEF3C7" stroke="#D97706" strokeWidth="1.5" />
+          {/* Cozy autumn leaves around den */}
+          <ellipse cx="18" cy="26" rx="7" ry="3.8" transform="rotate(-20 18 26)" fill="#F97316" stroke="#7C2D12" strokeWidth="1.4" />
+          <ellipse cx="82" cy="27" rx="7" ry="3.8" transform="rotate(18 82 27)" fill="#F59E0B" stroke="#7C2D12" strokeWidth="1.4" />
+          <ellipse cx="28" cy="33" rx="6" ry="3.2" transform="rotate(12 28 33)" fill="#FB923C" stroke="#7C2D12" strokeWidth="1.4" />
+        </svg>
+      );
+  }
+}
 
 /**
  * Hand-crafted detailed cartoony full-body side-profile SVG animal companions.
@@ -30,34 +125,43 @@ export function FloatingPetArt({
   const isWalking = effectiveState === "walk";
   const isSitting = effectiveState === "sit";
   const isSleeping = effectiveState === "sleep";
-  const isHappy = effectiveState === "happy";
+  const isHappy = effectiveState === "happy" || effectiveState === "play" || effectiveState === "eat";
+  const isPlaying = effectiveState === "play";
+  const isEating = effectiveState === "eat";
   const isDragging = effectiveState === "drag";
 
   const width = Math.round(size * 1.27);
   const height = size;
 
-  const tailClass = isHappy
-    ? "cm-pet-tail-fast"
-    : isSleeping || isSitting
-      ? "cm-pet-tail-slow"
-      : "cm-pet-tail";
+  const tailClass =
+    isHappy || isPlaying
+      ? "cm-pet-tail-fast"
+      : isSleeping || isSitting
+        ? "cm-pet-tail-slow"
+        : "cm-pet-tail";
 
-  const bodyAnimClass = isWalking
-    ? "cm-pet-walk-bounce"
-    : isDragging
-      ? ""
-      : "cm-pet-breathe";
+  const bodyAnimClass = isPlaying
+    ? "cm-pet-play-bounce"
+    : isEating
+      ? "cm-pet-eat-bob"
+      : isWalking
+        ? "cm-pet-walk-bounce"
+        : isDragging
+          ? ""
+          : "cm-pet-breathe";
 
-  const legClassA = isWalking
-    ? "cm-pet-leg-a"
-    : isDragging
-      ? "cm-pet-leg-dangle"
-      : "";
-  const legClassB = isWalking
-    ? "cm-pet-leg-b"
-    : isDragging
-      ? "cm-pet-leg-dangle"
-      : "";
+  const legClassA =
+    isWalking || isPlaying
+      ? "cm-pet-leg-a"
+      : isDragging
+        ? "cm-pet-leg-dangle"
+        : "";
+  const legClassB =
+    isWalking || isPlaying
+      ? "cm-pet-leg-b"
+      : isDragging
+        ? "cm-pet-leg-dangle"
+        : "";
 
   const renderSideEye = (cx: number, cy: number, r = 3.5, ink = "#1E1B2E") => {
     if (isHappy) {

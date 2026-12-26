@@ -21,6 +21,7 @@ import {
 import { auth, googleProvider } from "@/lib/firebase";
 import { FloatingPetOverlay } from "@/components/layout/floating-pet-overlay";
 import { SplashScreen } from "@/components/layout/splash-screen";
+import { CustomCursorSync } from "@/components/remote/custom-cursor-sync";
 import {
   applyPaletteToDocument,
   BUILTIN_THEME_PRESETS,
@@ -399,6 +400,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <ThemeContext.Provider value={themeValue}>
         <AuthContext.Provider value={authValue}>
           <SplashScreen />
+          <CustomCursorSync />
           <FloatingPetOverlay />
           {children}
         </AuthContext.Provider>

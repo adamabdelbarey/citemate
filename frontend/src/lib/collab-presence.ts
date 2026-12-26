@@ -60,9 +60,11 @@ export function getCursorDesignById(id?: string | null, fallbackUid = ""): Curso
 }
 
 export function getSavedCursorColor(uid: string, designId: CursorDesignId): string {
-  if (typeof window !== "undefined" && uid) {
+  if (typeof window !== "undefined") {
     try {
-      const saved = window.localStorage.getItem(`citemate_cursor_color_${uid}`);
+      const saved =
+        (uid ? window.localStorage.getItem(`citemate_cursor_color_${uid}`) : null) ||
+        window.localStorage.getItem("citemate_cursor_color_anon");
       if (saved && /^#[0-9a-fA-F]{6}$/.test(saved)) return saved;
     } catch {
       // ignore
@@ -78,15 +80,16 @@ export function saveCursorPreference(
 ): void {
   if (typeof window === "undefined") return;
   try {
-    if (uid) {
-      window.localStorage.setItem(`citemate_cursor_${uid}`, designId);
-      if (color) {
-        window.localStorage.setItem(`citemate_cursor_color_${uid}`, color);
-      }
+    const keyUid = uid || "anon";
+    window.localStorage.setItem(`citemate_cursor_${keyUid}`, designId);
+    window.localStorage.setItem("citemate_cursor_anon", designId);
+    if (color) {
+      window.localStorage.setItem(`citemate_cursor_color_${keyUid}`, color);
+      window.localStorage.setItem("citemate_cursor_color_anon", color);
     }
     window.dispatchEvent(
       new CustomEvent("citemate:cursor-changed", {
-        detail: { uid, designId, color },
+        detail: { uid: keyUid, designId, color },
       })
     );
   } catch {
@@ -359,6 +362,7 @@ export function useRemotePresence(
     localState.zoom,
     isPresenting,
     myDesign.id,
+    myDesign.color,
     writePresenceNow,
   ]);
 

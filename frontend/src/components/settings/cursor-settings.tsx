@@ -60,7 +60,7 @@ export function CursorSettings() {
           <span>Live Collaboration Cursor</span>
         </h3>
         <p className="text-xs text-[var(--text-muted)] mt-1">
-          Customize how your cursor and name badge appear to teammates in shared Remote Chats.
+          Customize your pointer style and color — visible to both you across CiteMate and your friends in shared Remote Chats.
         </p>
       </div>
 
