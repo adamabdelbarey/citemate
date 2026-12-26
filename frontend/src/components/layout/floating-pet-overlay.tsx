@@ -10,7 +10,7 @@ import {
   Sparkles,
   Sun,
 } from "lucide-react";
-import { FloatingPetArt, PetHomeSpotArt } from "@/components/layout/floating-pet-art";
+import { FloatingPetArt } from "@/components/layout/floating-pet-art";
 import {
   loadPetSettings,
   onPetSettingsChanged,
@@ -67,6 +67,18 @@ function getTrailGlyph(style: PetParticleStyle): string {
 
 function computeHomeCoords(spec: PetVariantSpec): { x: number; y: number } {
   if (typeof window === "undefined") return { x: 120, y: 120 };
+  // Unified Pet Habitat in the sidebar (between Report a bug and Settings)
+  const habitatEl = document.querySelector<HTMLElement>('[data-pet-habitat="true"]');
+  if (habitatEl) {
+    const rect = habitatEl.getBoundingClientRect();
+    if (rect.width > 40 && rect.height > 40) {
+      return {
+        x: Math.round(rect.left + rect.width / 2 - 43),
+        y: Math.round(rect.bottom - 72),
+      };
+    }
+  }
+  // Fallback if sidebar is collapsed or on mobile
   const padX = 24;
   const padY = 24;
   const maxW = Math.max(200, window.innerWidth - 116);
@@ -89,7 +101,6 @@ export function FloatingPetOverlay() {
   const [particles, setParticles] = useState<PetParticle[]>([]);
   const [dragging, setDragging] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [homePos, setHomePos] = useState<{ x: number; y: number }>({ x: 120, y: 520 });
   const [goingHomeToSleep, setGoingHomeToSleep] = useState(false);
 
   const petBoxRef = useRef<HTMLDivElement | null>(null);
@@ -180,14 +191,19 @@ export function FloatingPetOverlay() {
     return onPetSettingsChanged((next) => setSettings(next));
   }, []);
 
-  // Recompute dedicated home spot on animal switch or window resize
+  // Broadcast live pet status to the unified sidebar habitat card
   useEffect(() => {
     if (!settings.enabled || typeof window === "undefined") return;
-    const syncHome = () => setHomePos(computeHomeCoords(spec));
-    syncHome();
-    window.addEventListener("resize", syncHome);
-    return () => window.removeEventListener("resize", syncHome);
-  }, [settings.enabled, spec]);
+    window.dispatchEvent(
+      new CustomEvent("citemate:pet-status", {
+        detail: {
+          state: petState,
+          atHome: petState === "sleep",
+          goingHome: goingHomeToSleep,
+        },
+      })
+    );
+  }, [settings.enabled, petState, goingHomeToSleep]);
 
   // Close command menu on outside click or Escape
   useEffect(() => {
@@ -261,6 +277,37 @@ export function FloatingPetOverlay() {
       y: pad + Math.random() * Math.max(40, maxH - pad),
     };
   }, []);
+
+  // Allow clicking the unified sidebar habitat to call the pet home / wake it up
+  useEffect(() => {
+    if (!settings.enabled || typeof window === "undefined") return;
+    const onCallHome = () => {
+      if (actionTimerRef.current) {
+        clearTimeout(actionTimerRef.current);
+        actionTimerRef.current = null;
+      }
+      const curSpec = specRef.current;
+      if (stateRef.current === "sleep" || goingHomeRef.current) {
+        setGoingHomeSynced(false);
+        setStateSynced("happy");
+        showChirp(pickLine(curSpec.wakeLines), 2100);
+        actionTimerRef.current = setTimeout(() => {
+          targetRef.current = pickTerritoryWaypoint(curSpec);
+          pauseUntilRef.current = 0;
+          setStateSynced("walk");
+        }, 1100);
+      } else {
+        const h = computeHomeCoords(curSpec);
+        targetRef.current = { x: h.x, y: h.y };
+        setGoingHomeSynced(true);
+        setStateSynced("walk");
+        pauseUntilRef.current = 0;
+        showChirp(pickLine(curSpec.sleepLines), 2300);
+      }
+    };
+    window.addEventListener("citemate:pet-call-home", onCallHome);
+    return () => window.removeEventListener("citemate:pet-call-home", onCallHome);
+  }, [settings.enabled, pickTerritoryWaypoint, setGoingHomeSynced, setStateSynced, showChirp]);
 
   // Main GPU-accelerated movement, personality & particle loop
   useEffect(() => {
@@ -556,25 +603,6 @@ export function FloatingPetOverlay() {
       aria-hidden="false"
       className="fixed inset-0 z-[85] pointer-events-none overflow-hidden select-none"
     >
-      {/* Dedicated Home / Sleep Spot anchored in the animal's territory */}
-      <div
-        className="pointer-events-none absolute top-0 left-0 transition-opacity duration-500"
-        style={{
-          transform: `translate3d(${(homePos.x - 6).toFixed(0)}px, ${(homePos.y + 42).toFixed(0)}px, 0)`,
-        }}
-      >
-        <PetHomeSpotArt
-          bedKind={spec.homeSpot.bedKind}
-          occupied={isSleeping}
-          highlight={goingHomeToSleep}
-        />
-        {(isSleeping || goingHomeToSleep) && (
-          <div className="text-center -mt-1 text-[9.5px] font-medium text-[var(--text-muted)] opacity-80 whitespace-nowrap">
-            {spec.name}&apos;s {spec.homeSpot.label}
-          </div>
-        )}
-      </div>
-
       {/* Species & Action Particles Layer */}
       {particles.map((p) => (
         <span

@@ -109,7 +109,11 @@ export function LiveCursorsOverlay({
               transform: "translate3d(-2px, -2px, 0)",
             }}
           >
-            <CursorShapeSvg design={design.id} color={color} size={22} />
+            <CursorShapeSvg
+              design={design.id}
+              color={color}
+              size={peer.cursorSize ? Math.max(18, Math.min(36, peer.cursorSize)) : 22}
+            />
             <span
               style={{
                 backgroundColor: color,

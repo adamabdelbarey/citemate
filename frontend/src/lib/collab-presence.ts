@@ -59,6 +59,15 @@ export function getCursorDesignById(id?: string | null, fallbackUid = ""): Curso
   return found || getDefaultCursorDesign(fallbackUid);
 }
 
+export const DEFAULT_CURSOR_SIZE = 24;
+export const MIN_CURSOR_SIZE = 18;
+export const MAX_CURSOR_SIZE = 38;
+
+export function clampCursorSize(n: number): number {
+  if (!Number.isFinite(n)) return DEFAULT_CURSOR_SIZE;
+  return Math.max(MIN_CURSOR_SIZE, Math.min(MAX_CURSOR_SIZE, Math.round(n)));
+}
+
 export function getSavedCursorColor(uid: string, designId: CursorDesignId): string {
   if (typeof window !== "undefined") {
     try {
@@ -73,10 +82,25 @@ export function getSavedCursorColor(uid: string, designId: CursorDesignId): stri
   return getCursorDesignById(designId, uid).color;
 }
 
+export function getSavedCursorSize(uid: string): number {
+  if (typeof window !== "undefined") {
+    try {
+      const raw =
+        (uid ? window.localStorage.getItem(`citemate_cursor_size_${uid}`) : null) ||
+        window.localStorage.getItem("citemate_cursor_size_anon");
+      if (raw) return clampCursorSize(Number(raw));
+    } catch {
+      // ignore
+    }
+  }
+  return DEFAULT_CURSOR_SIZE;
+}
+
 export function saveCursorPreference(
   uid: string,
   designId: CursorDesignId,
-  color?: string
+  color?: string,
+  size?: number
 ): void {
   if (typeof window === "undefined") return;
   try {
@@ -87,9 +111,14 @@ export function saveCursorPreference(
       window.localStorage.setItem(`citemate_cursor_color_${keyUid}`, color);
       window.localStorage.setItem("citemate_cursor_color_anon", color);
     }
+    if (typeof size === "number") {
+      const clamped = clampCursorSize(size);
+      window.localStorage.setItem(`citemate_cursor_size_${keyUid}`, String(clamped));
+      window.localStorage.setItem("citemate_cursor_size_anon", String(clamped));
+    }
     window.dispatchEvent(
       new CustomEvent("citemate:cursor-changed", {
-        detail: { uid: keyUid, designId, color },
+        detail: { uid: keyUid, designId, color, size },
       })
     );
   } catch {
@@ -121,6 +150,7 @@ export interface PresenceDoc {
   deviceClass?: RemoteDeviceClass | null;
   cursorDesign: CursorDesignId;
   color: string;
+  cursorSize?: number | null;
   activePaperId?: string | null;
   activePaperTitle?: string | null;
   activePaperDoi?: string | null;
@@ -210,6 +240,9 @@ export function useRemotePresence(
     }
     return null;
   });
+  const [cursorSize, setCursorSize] = useState<number>(() =>
+    getSavedCursorSize(currentUser?.uid || "")
+  );
 
   useEffect(() => {
     if (!currentUser?.uid) return;
@@ -223,6 +256,7 @@ export function useRemotePresence(
         }
         const savedCol = window.localStorage.getItem(`citemate_cursor_color_${currentUser.uid}`);
         setCustomColor(savedCol && /^#[0-9a-fA-F]{6}$/.test(savedCol) ? savedCol : null);
+        setCursorSize(getSavedCursorSize(currentUser.uid));
       } catch {
         // ignore
       }
@@ -263,6 +297,8 @@ export function useRemotePresence(
   isPresentingRef.current = isPresenting;
   const myDesignRef = useRef(myDesign);
   myDesignRef.current = myDesign;
+  const cursorSizeRef = useRef(cursorSize);
+  cursorSizeRef.current = cursorSize;
 
   const cursorRef = useRef<PresenceCursor | null>(null);
   const selectionRef = useRef<PresenceSelectionRect[] | null>(null);
@@ -282,6 +318,7 @@ export function useRemotePresence(
       deviceClass: st.deviceClass,
       cursorDesign: design.id,
       color: design.color,
+      cursorSize: cursorSizeRef.current,
       activePaperId: st.activePaperId ?? null,
       activePaperTitle: st.activePaperTitle ?? null,
       activePaperDoi: st.activePaperDoi ?? null,
@@ -363,6 +400,7 @@ export function useRemotePresence(
     isPresenting,
     myDesign.id,
     myDesign.color,
+    cursorSize,
     writePresenceNow,
   ]);
 

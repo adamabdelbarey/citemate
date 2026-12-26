@@ -2,17 +2,39 @@
 
 import { useEffect, useState } from "react";
 import { Check, MousePointer2 } from "lucide-react";
-import { CursorShapeSvg } from "@/components/remote/cursor-shapes";
+import {
+  CursorShapeSvg,
+  type CursorVisualState,
+} from "@/components/remote/cursor-shapes";
 import { useAuth } from "@/components/providers";
 import {
   CURSOR_DESIGNS,
+  DEFAULT_CURSOR_SIZE,
   getDefaultCursorDesign,
   getSavedCursorColor,
+  getSavedCursorSize,
+  MAX_CURSOR_SIZE,
+  MIN_CURSOR_SIZE,
   saveCursorPreference,
   type CursorDesignId,
 } from "@/lib/collab-presence";
 import { CUSTOM_ACCENT_SWATCHES } from "@/lib/theme-presets";
 import { cn } from "@/lib/utils";
+
+const STATE_PREVIEW_OPTIONS: Array<{ id: CursorVisualState; label: string }> = [
+  { id: "default", label: "Default" },
+  { id: "pointer", label: "Pointer" },
+  { id: "text", label: "Text" },
+  { id: "grab", label: "Grab" },
+  { id: "col-resize", label: "Resize" },
+  { id: "not-allowed", label: "Blocked" },
+];
+
+const SIZE_PRESETS: Array<{ label: string; px: number }> = [
+  { label: "Small", px: 20 },
+  { label: "Medium", px: 24 },
+  { label: "Large", px: 32 },
+];
 
 export function CursorSettings() {
   const { user } = useAuth();
@@ -24,19 +46,23 @@ export function CursorSettings() {
   const [cursorColor, setCursorColor] = useState<string>(() =>
     getDefaultCursorDesign(uid).color
   );
+  const [cursorSize, setCursorSize] = useState<number>(DEFAULT_CURSOR_SIZE);
+  const [previewState, setPreviewState] = useState<CursorVisualState>("default");
 
   useEffect(() => {
-    if (!uid || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
     try {
-      const savedDesign = window.localStorage.getItem(`citemate_cursor_${uid}`);
+      const storageUid = uid || "anon";
+      const savedDesign =
+        window.localStorage.getItem(`citemate_cursor_${storageUid}`) ||
+        window.localStorage.getItem("citemate_cursor_anon");
       const resolvedDesign =
         savedDesign && CURSOR_DESIGNS.some((d) => d.id === savedDesign)
           ? (savedDesign as CursorDesignId)
-          : getDefaultCursorDesign(uid).id;
+          : getDefaultCursorDesign(storageUid).id;
       setDesignId(resolvedDesign);
-
-      const savedColor = getSavedCursorColor(uid, resolvedDesign);
-      setCursorColor(savedColor);
+      setCursorColor(getSavedCursorColor(storageUid, resolvedDesign));
+      setCursorSize(getSavedCursorSize(storageUid));
     } catch {
       // ignore
     }
@@ -44,12 +70,17 @@ export function CursorSettings() {
 
   const handleSelectDesign = (nextId: CursorDesignId) => {
     setDesignId(nextId);
-    saveCursorPreference(uid, nextId, cursorColor);
+    saveCursorPreference(uid, nextId, cursorColor, cursorSize);
   };
 
   const handleSelectColor = (nextColor: string) => {
     setCursorColor(nextColor);
-    saveCursorPreference(uid, designId, nextColor);
+    saveCursorPreference(uid, designId, nextColor, cursorSize);
+  };
+
+  const handleSelectSize = (nextSize: number) => {
+    setCursorSize(nextSize);
+    saveCursorPreference(uid, designId, cursorColor, nextSize);
   };
 
   return (
@@ -57,15 +88,15 @@ export function CursorSettings() {
       <div>
         <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
           <MousePointer2 className="h-4 w-4 text-[var(--accent)]" />
-          <span>Live Collaboration Cursor</span>
+          <span>Custom Cursor &amp; States</span>
         </h3>
         <p className="text-xs text-[var(--text-muted)] mt-1">
-          Customize your pointer style and color — visible to both you across CiteMate and your friends in shared Remote Chats.
+          Customize your cursor shape, color, and size — applied across all mouse states for both you and your friends in Remote Chats.
         </p>
       </div>
 
-      {/* Live Preview Canvas */}
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-5 flex items-center justify-center relative overflow-hidden">
+      {/* Live Preview Canvas + State Switcher */}
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-4 space-y-3 relative overflow-hidden">
         <div
           className="absolute inset-0 opacity-35 pointer-events-none"
           style={{
@@ -74,14 +105,45 @@ export function CursorSettings() {
             backgroundSize: "14px 14px",
           }}
         />
-        <div className="relative flex items-start gap-1">
-          <CursorShapeSvg design={designId} color={cursorColor} size={26} />
-          <span
-            className="mt-4 -ml-1 px-2 py-0.5 rounded-full text-[11px] font-medium text-white shadow-md whitespace-nowrap"
-            style={{ backgroundColor: cursorColor }}
-          >
-            {user?.displayName || "You"}
-          </span>
+        <div className="relative min-h-[54px] flex items-center justify-center">
+          <div className="relative flex items-start gap-1">
+            <CursorShapeSvg
+              design={designId}
+              color={cursorColor}
+              size={cursorSize}
+              state={previewState}
+            />
+            {previewState === "default" && (
+              <span
+                className="mt-4 -ml-1 px-2 py-0.5 rounded-full text-[11px] font-medium text-white shadow-md whitespace-nowrap"
+                style={{ backgroundColor: cursorColor }}
+              >
+                {user?.displayName || "You"}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Interactive state preview pills */}
+        <div className="relative flex flex-wrap items-center justify-center gap-1.5">
+          {STATE_PREVIEW_OPTIONS.map((st) => {
+            const active = previewState === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setPreviewState(st.id)}
+                className={cn(
+                  "px-2.5 py-1 rounded-full text-[10.5px] font-medium border transition-colors cursor-pointer",
+                  active
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]"
+                    : "border-[var(--border)] bg-[var(--surface)]/85 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                )}
+              >
+                {st.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -110,6 +172,47 @@ export function CursorSettings() {
               </button>
             );
           })}
+        </div>
+      </div>
+
+      {/* Cursor Size Control */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-xs font-medium text-[var(--text-secondary)]">
+            Cursor size
+          </label>
+          <span className="text-[11px] font-mono text-[var(--accent-ink)] tabular-nums">
+            {cursorSize}px
+          </span>
+        </div>
+        <div className="flex items-center gap-3">
+          <input
+            type="range"
+            min={MIN_CURSOR_SIZE}
+            max={MAX_CURSOR_SIZE}
+            step={1}
+            value={cursorSize}
+            onChange={(e) => handleSelectSize(Number(e.target.value))}
+            className="flex-1 accent-[var(--accent)] cursor-pointer"
+            aria-label="Cursor size"
+          />
+          <div className="flex items-center gap-1 shrink-0">
+            {SIZE_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => handleSelectSize(preset.px)}
+                className={cn(
+                  "px-2 py-1 rounded-lg border text-[10.5px] font-medium transition-colors cursor-pointer",
+                  cursorSize === preset.px
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]"
+                    : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                )}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

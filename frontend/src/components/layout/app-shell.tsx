@@ -24,6 +24,7 @@ import { BrandMark } from "@/components/layout/brand-mark";
 import { BugReportModal } from "@/components/layout/bug-report-modal";
 import { CommandPalette } from "@/components/layout/command-palette";
 import { DesktopPwaInstallButton } from "@/components/layout/desktop-pwa-install";
+import { PetSidebarHabitat } from "@/components/layout/pet-sidebar-habitat";
 import { SettingsModal } from "@/components/layout/settings-modal";
 import { useAuth, useTheme } from "@/components/providers";
 import { markSessionDeleted } from "@/lib/session-lifecycle";
@@ -306,6 +307,7 @@ export function AppShell({
             </span>
           )}
         </button>
+        <PetSidebarHabitat slim={isSlim} isDesktop={!onNavigate} />
         {isSlim && (
           <button
             onClick={toggleTheme}

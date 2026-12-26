@@ -7,12 +7,17 @@ import {
   CURSOR_DESIGNS,
   getDefaultCursorDesign,
   getSavedCursorColor,
+  getSavedCursorSize,
   type CursorDesignId,
 } from "@/lib/collab-presence";
 
 const STYLE_TAG_ID = "citemate-self-custom-cursor";
 
-function readEffectiveCursor(uid: string): { designId: CursorDesignId; color: string } {
+function readEffectiveCursor(uid: string): {
+  designId: CursorDesignId;
+  color: string;
+  size: number;
+} {
   const storageUid = uid || "anon";
   let designId: CursorDesignId = getDefaultCursorDesign(storageUid).id;
   if (typeof window !== "undefined") {
@@ -28,13 +33,13 @@ function readEffectiveCursor(uid: string): { designId: CursorDesignId; color: st
     }
   }
   const color = getSavedCursorColor(storageUid, designId);
-  return { designId, color };
+  const size = getSavedCursorSize(storageUid);
+  return { designId, color, size };
 }
 
 /**
- * Applies the user's chosen Appearance cursor (shape + color) to their own
- * native pointer across the entire app, while preserving I-beam text cursors
- * on editable inputs and grab cursors on draggable elements.
+ * Applies the user's chosen Appearance cursor (shape + color + size) across ALL
+ * mouse states (default, pointer, text, grab, grabbing, not-allowed, col-resize, wait).
  */
 export function CustomCursorSync() {
   const { user } = useAuth();
@@ -44,9 +49,15 @@ export function CustomCursorSync() {
     if (typeof document === "undefined") return;
 
     const apply = () => {
-      const { designId, color } = readEffectiveCursor(uid);
-      const cursorVal = buildCursorCssValue(designId, color, 24);
-      const pointerVal = buildCursorCssValue(designId, color, 26);
+      const { designId, color, size } = readEffectiveCursor(uid);
+      const defaultVal = buildCursorCssValue(designId, color, size, "default");
+      const pointerVal = buildCursorCssValue(designId, color, Math.min(42, size + 2), "pointer");
+      const textVal = buildCursorCssValue(designId, color, size, "text");
+      const grabVal = buildCursorCssValue(designId, color, size, "grab");
+      const grabbingVal = buildCursorCssValue(designId, color, size, "grabbing");
+      const notAllowedVal = buildCursorCssValue(designId, color, Math.min(42, size + 2), "not-allowed");
+      const colResizeVal = buildCursorCssValue(designId, color, size, "col-resize");
+      const waitVal = buildCursorCssValue(designId, color, Math.min(42, size + 2), "wait");
 
       let styleEl = document.getElementById(STYLE_TAG_ID) as HTMLStyleElement | null;
       if (!styleEl) {
@@ -56,25 +67,31 @@ export function CustomCursorSync() {
       }
       styleEl.textContent = `
         html, body {
-          cursor: ${cursorVal};
+          cursor: ${defaultVal};
         }
-        a, button, [role="button"], .cursor-pointer, select, summary, label[for] {
+        a, button:not(:disabled), [role="button"], .cursor-pointer, select, summary, label[for] {
           cursor: ${pointerVal} !important;
         }
-        input[type="text"], input[type="email"], input[type="password"], input[type="search"], input[type="url"], textarea, [contenteditable="true"] {
-          cursor: text !important;
+        input[type="text"], input[type="email"], input[type="password"], input[type="search"], input[type="url"], textarea, [contenteditable="true"], .cm-selectable, .cm-selectable p, .cm-selectable li, .cm-selectable td, .cm-selectable th, .cm-selectable code, .cm-selectable pre, .citemate-pdf-text-layer span {
+          cursor: ${textVal} !important;
+        }
+        .cm-selectable a, .cm-selectable button, .cm-selectable [role="button"] {
+          cursor: ${pointerVal} !important;
         }
         .cursor-grab {
-          cursor: grab !important;
+          cursor: ${grabVal} !important;
         }
         .cursor-grabbing {
-          cursor: grabbing !important;
+          cursor: ${grabbingVal} !important;
         }
-        .cursor-not-allowed {
-          cursor: not-allowed !important;
+        .cursor-not-allowed, button:disabled, [aria-disabled="true"] {
+          cursor: ${notAllowedVal} !important;
         }
         .cursor-col-resize {
-          cursor: col-resize !important;
+          cursor: ${colResizeVal} !important;
+        }
+        .cursor-wait, .cursor-progress {
+          cursor: ${waitVal} !important;
         }
       `;
     };
