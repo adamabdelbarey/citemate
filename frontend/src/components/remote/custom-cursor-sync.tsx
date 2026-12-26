@@ -8,6 +8,7 @@ import {
   getDefaultCursorDesign,
   getSavedCursorColor,
   getSavedCursorSize,
+  getSavedSelfCursorEnabled,
   type CursorDesignId,
 } from "@/lib/collab-presence";
 
@@ -49,6 +50,13 @@ export function CustomCursorSync() {
     if (typeof document === "undefined") return;
 
     const apply = () => {
+      const enabled = getSavedSelfCursorEnabled(uid);
+      const existing = document.getElementById(STYLE_TAG_ID);
+      if (!enabled) {
+        if (existing) existing.remove();
+        return;
+      }
+
       const { designId, color, size } = readEffectiveCursor(uid);
       const defaultVal = buildCursorCssValue(designId, color, size, "default");
       const pointerVal = buildCursorCssValue(designId, color, Math.min(42, size + 2), "pointer");
@@ -59,7 +67,7 @@ export function CustomCursorSync() {
       const colResizeVal = buildCursorCssValue(designId, color, size, "col-resize");
       const waitVal = buildCursorCssValue(designId, color, Math.min(42, size + 2), "wait");
 
-      let styleEl = document.getElementById(STYLE_TAG_ID) as HTMLStyleElement | null;
+      let styleEl = existing as HTMLStyleElement | null;
       if (!styleEl) {
         styleEl = document.createElement("style");
         styleEl.id = STYLE_TAG_ID;

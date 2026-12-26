@@ -13,9 +13,11 @@ import {
   getDefaultCursorDesign,
   getSavedCursorColor,
   getSavedCursorSize,
+  getSavedSelfCursorEnabled,
   MAX_CURSOR_SIZE,
   MIN_CURSOR_SIZE,
   saveCursorPreference,
+  saveSelfCursorEnabled,
   type CursorDesignId,
 } from "@/lib/collab-presence";
 import { CUSTOM_ACCENT_SWATCHES } from "@/lib/theme-presets";
@@ -47,6 +49,7 @@ export function CursorSettings() {
     getDefaultCursorDesign(uid).color
   );
   const [cursorSize, setCursorSize] = useState<number>(DEFAULT_CURSOR_SIZE);
+  const [selfCursorEnabled, setSelfCursorEnabled] = useState<boolean>(false);
   const [previewState, setPreviewState] = useState<CursorVisualState>("default");
 
   useEffect(() => {
@@ -63,10 +66,17 @@ export function CursorSettings() {
       setDesignId(resolvedDesign);
       setCursorColor(getSavedCursorColor(storageUid, resolvedDesign));
       setCursorSize(getSavedCursorSize(storageUid));
+      setSelfCursorEnabled(getSavedSelfCursorEnabled(storageUid));
     } catch {
       // ignore
     }
   }, [uid]);
+
+  const handleToggleSelfCursor = () => {
+    const next = !selfCursorEnabled;
+    setSelfCursorEnabled(next);
+    saveSelfCursorEnabled(uid, next);
+  };
 
   const handleSelectDesign = (nextId: CursorDesignId) => {
     setDesignId(nextId);
@@ -85,14 +95,35 @@ export function CursorSettings() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
-          <MousePointer2 className="h-4 w-4 text-[var(--accent)]" />
-          <span>Custom Cursor &amp; States</span>
-        </h3>
-        <p className="text-xs text-[var(--text-muted)] mt-1">
-          Customize your cursor shape, color, and size — applied across all mouse states for both you and your friends in Remote Chats.
-        </p>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+            <MousePointer2 className="h-4 w-4 text-[var(--accent)]" />
+            <span>Custom Cursor &amp; States</span>
+          </h3>
+          <p className="text-xs text-[var(--text-muted)] mt-1">
+            Toggle to use your custom cursor locally across CiteMate (off by default). Your chosen style still appears to friends in shared Remote Chats.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={selfCursorEnabled}
+          aria-label="Enable custom cursor for myself"
+          onClick={handleToggleSelfCursor}
+          className={cn(
+            "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer",
+            selfCursorEnabled ? "bg-[var(--accent)]" : "bg-[var(--border-strong)]"
+          )}
+        >
+          <span
+            className={cn(
+              "inline-block h-4.5 w-4.5 rounded-full bg-white shadow transition-transform",
+              selfCursorEnabled ? "translate-x-5.5" : "translate-x-1"
+            )}
+          />
+        </button>
       </div>
 
       {/* Live Preview Canvas + State Switcher */}

@@ -96,6 +96,37 @@ export function getSavedCursorSize(uid: string): number {
   return DEFAULT_CURSOR_SIZE;
 }
 
+export function getSavedSelfCursorEnabled(uid: string): boolean {
+  if (typeof window !== "undefined") {
+    try {
+      const raw =
+        (uid ? window.localStorage.getItem(`citemate_cursor_self_enabled_${uid}`) : null) ??
+        window.localStorage.getItem("citemate_cursor_self_enabled_anon");
+      return raw === "1" || raw === "true";
+    } catch {
+      // ignore
+    }
+  }
+  return false;
+}
+
+export function saveSelfCursorEnabled(uid: string, enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    const keyUid = uid || "anon";
+    const val = enabled ? "1" : "0";
+    window.localStorage.setItem(`citemate_cursor_self_enabled_${keyUid}`, val);
+    window.localStorage.setItem("citemate_cursor_self_enabled_anon", val);
+    window.dispatchEvent(
+      new CustomEvent("citemate:cursor-changed", {
+        detail: { uid: keyUid, selfEnabled: enabled },
+      })
+    );
+  } catch {
+    // ignore
+  }
+}
+
 export function saveCursorPreference(
   uid: string,
   designId: CursorDesignId,
