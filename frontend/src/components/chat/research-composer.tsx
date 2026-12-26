@@ -20,7 +20,6 @@ import {
   FolderPlus,
   Globe,
   Heading2,
-  ImagePlus,
   Italic,
   KeyRound,
   Languages,
@@ -229,7 +228,7 @@ export function ResearchComposer({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const imageRef = useRef<HTMLInputElement | null>(null);
+  const dragCounterRef = useRef(0);
 
   const { user } = useAuth();
   const [text, setText] = useState(initialText);
@@ -239,6 +238,7 @@ export function ResearchComposer({
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
   const [files, setFiles] = useState<ExtractedFileResult[]>([]);
   const [readingFiles, setReadingFiles] = useState(false);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showFormatBar, setShowFormatBar] = useState(false);
   const [previewMarkdown, setPreviewMarkdown] = useState(false);
@@ -685,7 +685,46 @@ export function ResearchComposer({
     } finally {
       setReadingFiles(false);
       if (fileRef.current) fileRef.current.value = "";
-      if (imageRef.current) imageRef.current.value = "";
+    }
+  };
+
+  const hasDraggedFiles = (e: React.DragEvent) =>
+    Array.from(e.dataTransfer?.types || []).includes("Files");
+
+  const handleDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current += 1;
+    setIsDraggingFiles(true);
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "copy";
+    if (!isDraggingFiles) setIsDraggingFiles(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) {
+      setIsDraggingFiles(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current = 0;
+    setIsDraggingFiles(false);
+    const dropped = e.dataTransfer?.files;
+    if (dropped && dropped.length > 0) {
+      handleAttach(dropped);
     }
   };
 
@@ -927,20 +966,27 @@ export function ResearchComposer({
         </div>
       )}
 
-      <div className="citemate-composer-shell rounded-2xl focus-within:border-[var(--accent)]/70 focus-within:ring-2 focus-within:ring-[var(--accent)]/20 transition-all">
+      <div
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className={cn(
+          "relative citemate-composer-shell rounded-2xl focus-within:border-[var(--accent)]/70 focus-within:ring-2 focus-within:ring-[var(--accent)]/20 transition-all",
+          isDraggingFiles && "border-[var(--accent)] ring-2 ring-[var(--accent)]/35 bg-[var(--accent-soft)]/40"
+        )}
+      >
+        {isDraggingFiles && (
+          <div className="pointer-events-none absolute inset-0 z-20 rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--surface)]/90 backdrop-blur-sm flex items-center justify-center gap-2.5 text-sm font-medium text-[var(--accent-ink)] animate-fade-rise">
+            <Paperclip className="h-4 w-4 text-[var(--accent)]" strokeWidth={2} />
+            <span>Drop files or images here to attach</span>
+          </div>
+        )}
         <input
           ref={fileRef}
           type="file"
           multiple
-          accept=".pdf,.docx,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp,.gif"
-          className="hidden"
-          onChange={(e) => handleAttach(e.target.files)}
-        />
-        <input
-          ref={imageRef}
-          type="file"
-          multiple
-          accept="image/png,image/jpeg,image/webp,image/gif"
+          accept=".pdf,.docx,.txt,.md,.csv,.json,image/*"
           className="hidden"
           onChange={(e) => handleAttach(e.target.files)}
         />
@@ -1040,27 +1086,41 @@ export function ResearchComposer({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setPreviewMarkdown((v) => !v)}
-              className={cn(
-                "inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer",
-                previewMarkdown
-                  ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
-              )}
-              title={previewMarkdown ? "Back to editing" : "Preview formatted Markdown"}
-            >
-              {previewMarkdown ? (
-                <>
-                  <Pencil className="h-3 w-3" /> Edit
-                </>
-              ) : (
-                <>
-                  <Eye className="h-3 w-3" /> Preview
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setPreviewMarkdown((v) => !v)}
+                className={cn(
+                  "inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer",
+                  previewMarkdown
+                    ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+                )}
+                title={previewMarkdown ? "Back to editing" : "Preview formatted Markdown"}
+              >
+                {previewMarkdown ? (
+                  <>
+                    <Pencil className="h-3 w-3" /> Edit
+                  </>
+                ) : (
+                  <>
+                    <Eye className="h-3 w-3" /> Preview
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFormatBar(false);
+                  setPreviewMarkdown(false);
+                }}
+                title="Hide formatting toolbar"
+                aria-label="Hide formatting toolbar"
+                className="h-7 w-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1250,48 +1310,15 @@ export function ResearchComposer({
               type="button"
               disabled={readingFiles}
               onClick={() => fileRef.current?.click()}
-              title="Attach full PDF, DOCX, TXT, MD, CSV, JSON, or images"
+              title="Attach files or images (PDF, DOCX, TXT, MD, CSV, JSON, PNG, JPG, WebP — or drag & drop / Ctrl+V)"
               className="inline-flex items-center justify-center h-8 w-8 rounded-full border border-[var(--border-strong)] bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer disabled:opacity-50 transition-colors shrink-0"
-              aria-label="Attach files"
+              aria-label="Attach files or images"
             >
               {readingFiles ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Paperclip className="h-3.5 w-3.5" strokeWidth={1.7} />
               )}
-            </button>
-
-            <button
-              type="button"
-              disabled={readingFiles}
-              onClick={() => imageRef.current?.click()}
-              title="Upload image for AI to see & analyze (or paste with Ctrl+V)"
-              className="inline-flex items-center justify-center h-8 w-8 rounded-full border border-[var(--border-strong)] bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer disabled:opacity-50 transition-colors shrink-0"
-              aria-label="Upload image"
-            >
-              <ImagePlus className="h-3.5 w-3.5" strokeWidth={1.7} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowFormatBar((v) => {
-                  const next = !v;
-                  if (!next) setPreviewMarkdown(false);
-                  return next;
-                });
-              }}
-              title="Markdown formatting & table editor"
-              aria-label="Toggle Markdown formatting toolbar"
-              aria-pressed={showFormatBar}
-              className={cn(
-                "inline-flex items-center justify-center h-8 w-8 rounded-full border transition-colors cursor-pointer shrink-0",
-                showFormatBar
-                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10"
-              )}
-            >
-              <Type className="h-3.5 w-3.5" strokeWidth={1.8} />
             </button>
 
             {onSelectProject && (
@@ -1482,9 +1509,40 @@ export function ResearchComposer({
                 </span>
               </button>
 
-              {(onToggleMemory || onOpenGeminiModal) && (
-                <div className="my-1.5 h-px bg-[var(--border)]" />
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFormatBar((v) => {
+                    const next = !v;
+                    if (!next) setPreviewMarkdown(false);
+                    return next;
+                  });
+                  setOpenMenu(null);
+                }}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[var(--surface-subtle)] cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <Type
+                    className={cn(
+                      "h-3.5 w-3.5",
+                      showFormatBar ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
+                    )}
+                  />
+                  Text formatting
+                </span>
+                <span
+                  className={cn(
+                    "font-mono text-[10px] px-1.5 py-0.5 rounded",
+                    showFormatBar
+                      ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]"
+                      : "bg-[var(--surface-subtle)] text-[var(--text-muted)]"
+                  )}
+                >
+                  {showFormatBar ? "On" : "Off"}
+                </span>
+              </button>
+
+              <div className="my-1.5 h-px bg-[var(--border)]" />
 
               {onToggleMemory && (
                 <button

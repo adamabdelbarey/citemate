@@ -66,12 +66,60 @@ html {
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 body {
   background-color: var(--bg);
   color: var(--text-primary);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Re-enable normal text selection inside chat text, editable fields, and code/selectable regions */
+input,
+textarea,
+[contenteditable="true"],
+.cm-selectable,
+.cm-selectable * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.cm-selectable button,
+.cm-selectable button * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Theme accent text selection highlight */
+::selection {
+  background-color: rgba(var(--accent-rgb), 0.28);
+  color: inherit;
+}
+::-moz-selection {
+  background-color: rgba(var(--accent-rgb), 0.28);
+  color: inherit;
+}
+.dark ::selection {
+  background-color: rgba(var(--accent-rgb), 0.38);
+  color: inherit;
+}
+.dark ::-moz-selection {
+  background-color: rgba(var(--accent-rgb), 0.38);
+  color: inherit;
+}
+.cm-selectable-user ::selection,
+.cm-selectable-user::selection {
+  background-color: rgba(var(--accent-rgb), 0.48);
+  color: #ffffff;
+}
+.cm-selectable-user ::-moz-selection,
+.cm-selectable-user::-moz-selection {
+  background-color: rgba(var(--accent-rgb), 0.48);
+  color: #ffffff;
 }
 
 .tabular-nums {
@@ -632,7 +680,7 @@ body {
 }
 .citemate-pdf-text-layer span::selection,
 .citemate-pdf-text-layer ::selection {
-  background: rgba(26, 139, 255, 0.34);
+  background: rgba(var(--accent-rgb), 0.34);
   color: transparent;
 }
 /* Real text-anchored marker highlights living directly on the PDF.js TextLayer spans */
@@ -703,18 +751,28 @@ body {
 /* === Cartoony Floating Pet Micro-Animations === */
 @keyframes cmPetTailWag {
   0%, 100% { transform: rotate(0deg); }
-  50% { transform: rotate(12deg); }
+  50% { transform: rotate(14deg); }
 }
 .cm-pet-tail {
   transform-box: fill-box;
-  transform-origin: left bottom;
-  animation: cmPetTailWag 1.3s ease-in-out infinite;
+  transform-origin: right bottom;
+  animation: cmPetTailWag 1.35s ease-in-out infinite;
+}
+.cm-pet-tail-fast {
+  transform-box: fill-box;
+  transform-origin: right bottom;
+  animation: cmPetTailWag 0.38s ease-in-out infinite;
+}
+.cm-pet-tail-slow {
+  transform-box: fill-box;
+  transform-origin: right bottom;
+  animation: cmPetTailWag 2.8s ease-in-out infinite;
 }
 
 @keyframes cmPetEarTwitch {
   0%, 86%, 100% { transform: rotate(0deg); }
-  90% { transform: rotate(-4deg); }
-  95% { transform: rotate(3deg); }
+  90% { transform: rotate(-6deg); }
+  95% { transform: rotate(4deg); }
 }
 .cm-pet-ears {
   transform-box: fill-box;
@@ -722,28 +780,71 @@ body {
   animation: cmPetEarTwitch 4.2s ease-in-out infinite;
 }
 
-@keyframes cmPetWingFlapL {
-  0%, 100% { transform: rotate(0deg); }
-  50% { transform: rotate(-16deg); }
+@keyframes cmPetLegStrideA {
+  0%, 100% { transform: rotate(18deg); }
+  50% { transform: rotate(-18deg); }
 }
-@keyframes cmPetWingFlapR {
-  0%, 100% { transform: rotate(0deg); }
-  50% { transform: rotate(16deg); }
+@keyframes cmPetLegStrideB {
+  0%, 100% { transform: rotate(-18deg); }
+  50% { transform: rotate(18deg); }
 }
-.cm-pet-wing-l {
+.cm-pet-leg-a {
   transform-box: fill-box;
-  transform-origin: right center;
-  animation: cmPetWingFlapL 0.85s ease-in-out infinite;
+  transform-origin: center top;
+  animation: cmPetLegStrideA 0.52s ease-in-out infinite;
 }
-.cm-pet-wing-r {
+.cm-pet-leg-b {
   transform-box: fill-box;
-  transform-origin: left center;
-  animation: cmPetWingFlapR 0.85s ease-in-out infinite;
+  transform-origin: center top;
+  animation: cmPetLegStrideB 0.52s ease-in-out infinite;
+}
+
+@keyframes cmPetLegDangle {
+  0%, 100% { transform: rotate(14deg); }
+  50% { transform: rotate(-10deg); }
+}
+.cm-pet-leg-dangle {
+  transform-box: fill-box;
+  transform-origin: center top;
+  animation: cmPetLegDangle 0.42s ease-in-out infinite;
+}
+
+@keyframes cmPetSideWingFlap {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-28deg); }
+}
+.cm-pet-wing-side {
+  transform-box: fill-box;
+  transform-origin: 70% 25%;
+  animation: cmPetSideWingFlap 0.48s ease-in-out infinite;
+}
+.cm-pet-wing-side-fast {
+  transform-box: fill-box;
+  transform-origin: 70% 25%;
+  animation: cmPetSideWingFlap 0.24s ease-in-out infinite;
+}
+
+@keyframes cmPetBreathe {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(0.8px) scaleY(0.975); }
+}
+.cm-pet-breathe {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: cmPetBreathe 2.6s ease-in-out infinite;
+}
+
+@keyframes cmPetWalkBounce {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2.5px); }
+}
+.cm-pet-walk-bounce {
+  animation: cmPetWalkBounce 0.26s ease-in-out infinite;
 }
 
 @keyframes cmPetHop {
   0%, 100% { transform: translateY(0) scale(1); }
-  35% { transform: translateY(-14px) scale(1.08, 0.94); }
+  35% { transform: translateY(-13px) scale(1.06, 0.94); }
   70% { transform: translateY(2px) scale(0.96, 1.04); }
 }
 .cm-pet-hop {
@@ -756,6 +857,22 @@ body {
 }
 .cm-pet-heart {
   animation: cmPetHeartFloat 1s ease-out forwards;
+}
+
+@keyframes cmPetZzz {
+  0% { opacity: 0; transform: translate(0, 4px) scale(0.7); }
+  25% { opacity: 0.95; }
+  80% { opacity: 0.7; }
+  100% { opacity: 0; transform: translate(10px, -22px) scale(1.15); }
+}
+.cm-pet-zzz-1 {
+  animation: cmPetZzz 2.4s ease-out infinite;
+}
+.cm-pet-zzz-2 {
+  animation: cmPetZzz 2.4s ease-out 0.8s infinite;
+}
+.cm-pet-zzz-3 {
+  animation: cmPetZzz 2.4s ease-out 1.6s infinite;
 }
 
 /* Prevent accidental horizontal overflow on narrow mobile screens */

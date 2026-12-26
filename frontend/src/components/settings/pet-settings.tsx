@@ -82,8 +82,13 @@ export function PetSettings() {
                   : "border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]/60"
               )}
             >
-              <div className="h-14 w-14 flex items-center justify-center transition-transform group-hover:-translate-y-1">
-                <FloatingPetArt animal={pet.id} happy={selected} size={54} />
+              <div className="h-16 w-20 flex items-center justify-center transition-transform group-hover:-translate-y-1">
+                <FloatingPetArt
+                  animal={pet.id}
+                  state={selected ? "happy" : "walk"}
+                  happy={selected}
+                  size={52}
+                />
               </div>
               <div className="min-w-0 w-full">
                 <p className="text-xs font-semibold text-[var(--text-primary)] truncate">

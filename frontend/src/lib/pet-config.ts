@@ -1,4 +1,5 @@
 export type PetAnimalId = "cat" | "shiba" | "penguin" | "owl" | "fox";
+export type PetState = "walk" | "idle" | "sit" | "sleep" | "happy" | "drag";
 
 export interface PetVariantSpec {
   id: PetAnimalId;

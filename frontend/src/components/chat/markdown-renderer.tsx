@@ -466,7 +466,8 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
     <div
       dir={dir}
       className={cn(
-        "space-y-2.5 break-words [overflow-wrap:anywhere]",
+        "cm-selectable select-text space-y-2.5 break-words [overflow-wrap:anywhere]",
+        isUser && "cm-selectable-user",
         dir === "rtl" && "text-right",
         className
       )}
