@@ -7,6 +7,7 @@ import { AppShell } from "@/components/layout/app-shell";
 import { GeminiOnboardingModal } from "@/components/onboarding/gemini-onboarding-modal";
 import { AppearanceSettings } from "@/components/settings/appearance-settings";
 import { CursorSettings } from "@/components/settings/cursor-settings";
+import { PetSettings } from "@/components/settings/pet-settings";
 import { useAuth, useTheme } from "@/components/providers";
 import { Button } from "@/components/ui/button";
 import { useInlineToast } from "@/components/ui/toast";
@@ -152,14 +153,15 @@ export default function SettingsPage() {
           </Button>
         </form>
 
-        {/* Appearance & Per-Mode Themes */}
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
+        {/* Appearance, Per-Mode Themes, Cursor & Floating Pet */}
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 space-y-8">
           <AppearanceSettings />
-        </div>
-
-        {/* Live Collaboration Cursor */}
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
-          <CursorSettings />
+          <div className="pt-6 border-t border-[var(--border)]">
+            <CursorSettings />
+          </div>
+          <div className="pt-6 border-t border-[var(--border)]">
+            <PetSettings />
+          </div>
         </div>
 
         {/* Gemini API key */}

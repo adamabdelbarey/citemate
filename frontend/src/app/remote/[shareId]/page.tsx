@@ -28,14 +28,17 @@ import { useRemotePresence } from "@/lib/collab-presence";
 import type { ExtractedFileResult } from "@/lib/file-reader";
 import {
   addRemoteChatMessage,
+  findSessionByShareId,
   getRemoteChat,
   getUserGeminiKey,
   setRemoteChatStatus,
   subscribeRemoteChatMessages,
+  syncRemoteMessagesToSession,
   type ChatMessageDoc,
   type RemoteChatDoc,
   type RemoteDeviceClass,
   type SessionConfig,
+  type SessionDoc,
   type ThinkingStep,
 } from "@/lib/firestore-db";
 
@@ -73,6 +76,8 @@ export default function RemoteChatPage() {
 
   const [room, setRoom] = useState<RemoteChatDoc | null>(null);
   const [messages, setMessages] = useState<ChatMessageDoc[]>([]);
+  const [ownerSession, setOwnerSession] = useState<SessionDoc | null>(null);
+  const syncedIdsRef = useRef<Set<string>>(new Set());
   const [loadingRoom, setLoadingRoom] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
   const [liveSteps, setLiveSteps] = useState<ThinkingStep[]>([]);
@@ -258,6 +263,34 @@ export default function RemoteChatPage() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, liveSteps.length, isRunning]);
+
+  // Locate the owner's original session for this Remote Chat so all messages sync back automatically
+  useEffect(() => {
+    if (!user || !room || user.uid !== room.ownerUid) return;
+    let active = true;
+    findSessionByShareId(user.uid, room.id)
+      .then((found) => {
+        if (active && found) setOwnerSession(found);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [user, room]);
+
+  // Mirror any new Remote Chat messages (from owner OR collaborators) back into the original chat!
+  useEffect(() => {
+    if (!user || !ownerSession || messages.length === 0) return;
+    const unsynced = messages.filter((m) => m.id && !syncedIdsRef.current.has(m.id));
+    if (unsynced.length === 0) return;
+    unsynced.forEach((m) => syncedIdsRef.current.add(m.id));
+    syncRemoteMessagesToSession(
+      user.uid,
+      ownerSession.projectId,
+      ownerSession.id,
+      unsynced
+    ).catch(() => undefined);
+  }, [user, ownerSession, messages]);
 
   const executeRemoteTurn = async (text: string, files: ExtractedFileResult[]) => {
     if (!user || !room) return;

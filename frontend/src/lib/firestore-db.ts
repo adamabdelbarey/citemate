@@ -918,9 +918,10 @@ export async function shareSessionAsRemoteChat(
   });
   await setDoc(rcRef, payload);
 
-  // Copy existing messages into the shared room
+  // Copy existing messages into the shared room preserving their exact IDs for 1-to-1 sync
   for (const m of messages) {
-    const mRef = doc(collection(db, "remoteChats", rcRef.id, "messages"));
+    const colRef = collection(db, "remoteChats", rcRef.id, "messages");
+    const mRef = m.id ? doc(colRef, m.id) : doc(colRef);
     await setDoc(
       mRef,
       stripUndefined({
@@ -975,9 +976,11 @@ export function subscribeRemoteChatMessages(
 
 export async function addRemoteChatMessage(
   shareId: string,
-  msg: Omit<ChatMessageDoc, "id" | "createdAt">
-): Promise<void> {
-  const mRef = doc(collection(db, "remoteChats", shareId, "messages"));
+  msg: Omit<ChatMessageDoc, "id" | "createdAt">,
+  forcedId?: string
+): Promise<string> {
+  const colRef = collection(db, "remoteChats", shareId, "messages");
+  const mRef = forcedId ? doc(colRef, forcedId) : doc(colRef);
   await setDoc(
     mRef,
     stripUndefined({
@@ -1003,6 +1006,73 @@ export async function addRemoteChatMessage(
     messageCount: increment(1),
     updatedAt: serverTimestamp(),
   }).catch(() => undefined);
+  return mRef.id;
+}
+
+export async function findSessionByShareId(
+  uid: string,
+  shareId: string
+): Promise<SessionDoc | null> {
+  if (!uid || !shareId) return null;
+  const all = await listAllUserSessions(uid).catch(() => []);
+  return all.find((s) => s.shareId === shareId) || null;
+}
+
+/**
+ * Mirrors any unsynced Remote Chat messages back into the owner's original session
+ * without creating duplicates (matches by ID or by role+content for legacy rooms).
+ */
+export async function syncRemoteMessagesToSession(
+  uid: string,
+  projectId: string,
+  sessionId: string,
+  remoteMessages: ChatMessageDoc[]
+): Promise<ChatMessageDoc[]> {
+  if (!uid || !projectId || !sessionId || !remoteMessages.length) return [];
+  const existing = await listSessionMessages(uid, projectId, sessionId).catch(() => []);
+  const existingIds = new Set(existing.map((m) => m.id));
+  const existingFingerprints = new Set(
+    existing.map((m) => `${m.role}::${(m.content || "").trim().slice(0, 240)}`)
+  );
+
+  const newlyAdded: ChatMessageDoc[] = [];
+  for (const rm of remoteMessages) {
+    if (!rm?.id) continue;
+    const fp = `${rm.role}::${(rm.content || "").trim().slice(0, 240)}`;
+    if (existingIds.has(rm.id) || existingFingerprints.has(fp)) continue;
+
+    try {
+      const saved = await addSessionMessage(
+        uid,
+        projectId,
+        sessionId,
+        {
+          role: rm.role,
+          content: rm.content,
+          senderUid: rm.senderUid ?? null,
+          senderName: rm.senderName ?? null,
+          senderPhoto: rm.senderPhoto ?? null,
+          isConversationalOnly: rm.isConversationalOnly,
+          attachedFiles: rm.attachedFiles,
+          thinkingSteps: rm.thinkingSteps,
+          providerStatuses: rm.providerStatuses,
+          summaryNote: rm.summaryNote,
+          filteredOutCount: rm.filteredOutCount,
+          pdfsScannedCount: rm.pdfsScannedCount,
+          papers: rm.papers,
+          charts: rm.charts,
+          images: rm.images,
+        },
+        rm.id
+      );
+      existingIds.add(rm.id);
+      existingFingerprints.add(fp);
+      newlyAdded.push(saved);
+    } catch {
+      // Ignore individual sync error so remaining messages still sync
+    }
+  }
+  return newlyAdded;
 }
 
 export async function setRemoteChatStatus(

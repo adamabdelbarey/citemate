@@ -47,6 +47,7 @@ import type { ExtractedFileResult } from "@/lib/file-reader";
 import {
   addProjectFile,
   addProjectMemory,
+  addRemoteChatMessage,
   addSessionMessage,
   deleteProjectMemory,
   ensureGeneralProject,
@@ -56,6 +57,8 @@ import {
   listSessionMessages,
   loadFullProjectContext,
   shareSessionAsRemoteChat,
+  subscribeRemoteChatMessages,
+  syncRemoteMessagesToSession,
   updateSession,
   type ChatMessageDoc,
   type ProjectMemoryDoc,
@@ -508,6 +511,27 @@ export function SessionChatView({
     enabled: !!user && !!projectId,
   });
 
+  // Live sync: pull any messages added in the linked Remote Chat directly into this original chat!
+  useEffect(() => {
+    const shareId = session?.shareId;
+    if (!user || !shareId || !projectId || !sessionId) return;
+    const unsub = subscribeRemoteChatMessages(shareId, async (remoteMsgs) => {
+      if (!remoteMsgs.length || isSessionDeleted(sessionId)) return;
+      const added = await syncRemoteMessagesToSession(
+        user.uid,
+        projectId,
+        sessionId,
+        remoteMsgs
+      ).catch(() => []);
+      if (added.length > 0 && !isSessionDeleted(sessionId)) {
+        queryClient.invalidateQueries({
+          queryKey: ["fb-messages", user.uid, projectId, sessionId],
+        });
+      }
+    });
+    return () => unsub();
+  }, [user, session?.shareId, projectId, sessionId, queryClient]);
+
   useEffect(() => {
     if (session) {
       setLiveConfig({
@@ -817,6 +841,9 @@ export function SessionChatView({
               } catch {
                 // ignore
               }
+              if (activeSession.shareId) {
+                addRemoteChatMessage(activeSession.shareId, aiMsgData, aiMsgId).catch(() => undefined);
+              }
               return saved;
             })
             .catch((err) => {
@@ -1077,20 +1104,24 @@ export function SessionChatView({
           await addProjectFile(user.uid, session.projectId, af, true);
         }
       }
+      const userPayload = {
+        role: "user" as const,
+        content: userContent,
+        senderUid: user.uid,
+        senderName: user.displayName,
+        senderPhoto: user.photoURL || null,
+        attachedFiles: attachedMeta,
+      };
       await addSessionMessage(
         user.uid,
         session.projectId,
         session.id,
-        {
-          role: "user",
-          content: userContent,
-          senderUid: user.uid,
-          senderName: user.displayName,
-          senderPhoto: user.photoURL || null,
-          attachedFiles: attachedMeta,
-        },
+        userPayload,
         userMsgId
       );
+      if (session.shareId) {
+        addRemoteChatMessage(session.shareId, userPayload, userMsgId).catch(() => undefined);
+      }
     })().catch(() => undefined);
 
     await runTurn(userContent, files, liveConfig, nextHist, persistPromise);

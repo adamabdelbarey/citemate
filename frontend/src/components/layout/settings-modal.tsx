@@ -8,7 +8,6 @@ import {
   KeyRound,
   Loader2,
   LogOut,
-  MousePointer2,
   Palette,
   SlidersHorizontal,
   Trash2,
@@ -18,6 +17,7 @@ import {
 import { GeminiOnboardingModal } from "@/components/onboarding/gemini-onboarding-modal";
 import { AppearanceSettings } from "@/components/settings/appearance-settings";
 import { CursorSettings } from "@/components/settings/cursor-settings";
+import { PetSettings } from "@/components/settings/pet-settings";
 import { useAuth, useTheme } from "@/components/providers";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,7 +27,7 @@ import {
 } from "@/lib/firestore-db";
 import { cn } from "@/lib/utils";
 
-type SettingsTab = "profile" | "appearance" | "cursor" | "ai" | "preferences";
+type SettingsTab = "profile" | "appearance" | "ai" | "preferences";
 
 export function SettingsModal({
   open,
@@ -115,7 +115,6 @@ export function SettingsModal({
   const tabs: Array<{ id: SettingsTab; label: string; icon: typeof UserIcon }> = [
     { id: "profile", label: "Profile", icon: UserIcon },
     { id: "appearance", label: "Appearance", icon: Palette },
-    { id: "cursor", label: "Cursor", icon: MousePointer2 },
     { id: "ai", label: "AI & Keys", icon: KeyRound },
     { id: "preferences", label: "Preferences", icon: SlidersHorizontal },
   ];
@@ -288,9 +287,17 @@ export function SettingsModal({
                 </form>
               )}
 
-              {tab === "appearance" && <AppearanceSettings />}
-
-              {tab === "cursor" && <CursorSettings />}
+              {tab === "appearance" && (
+                <div className="space-y-8">
+                  <AppearanceSettings />
+                  <div className="pt-6 border-t border-[var(--border)]">
+                    <CursorSettings />
+                  </div>
+                  <div className="pt-6 border-t border-[var(--border)]">
+                    <PetSettings />
+                  </div>
+                </div>
+              )}
 
               {tab === "ai" && (
                 <div className="space-y-5">

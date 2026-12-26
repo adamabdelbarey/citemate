@@ -19,6 +19,7 @@ import {
   type User as FirebaseUser,
 } from "firebase/auth";
 import { auth, googleProvider } from "@/lib/firebase";
+import { FloatingPetOverlay } from "@/components/layout/floating-pet-overlay";
 import { SplashScreen } from "@/components/layout/splash-screen";
 import {
   applyPaletteToDocument,
@@ -398,6 +399,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <ThemeContext.Provider value={themeValue}>
         <AuthContext.Provider value={authValue}>
           <SplashScreen />
+          <FloatingPetOverlay />
           {children}
         </AuthContext.Provider>
       </ThemeContext.Provider>
