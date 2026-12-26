@@ -37,7 +37,7 @@ function baseCursorInnerMarkup(design: CursorDesignId, color: string): string {
 /**
  * Builds crisp state-aware SVG markup for any of the 8 cursor shapes + custom color + size.
  * - `default`: the chosen silhouette
- * - `pointer`: chosen silhouette with active click-halo ring at tip & bright accent dot
+ * - `pointer`: classic pointing-hand cursor with extended index finger in the chosen cursor color
  * - `text`: custom theme-colored I-beam with white halo
  * - `grab`: custom open-hand grab icon in the chosen cursor color
  * - `grabbing`: custom closed-fist gripping icon in the chosen cursor color
@@ -59,11 +59,9 @@ export function buildCursorSvgMarkup(
 
   switch (state) {
     case "pointer":
-      viewBox = "0 0 28 28";
       content = `
-        <circle cx="4.5" cy="4.5" r="3.4" fill="${safeColor}" fill-opacity="0.28" stroke="${safeColor}" stroke-width="1.2"/>
-        <g transform="translate(1.5 1.5) scale(1.04)">${base}</g>
-        <circle cx="22.5" cy="22.5" r="3.2" fill="${safeColor}" stroke="#FFFFFF" stroke-width="1.5"/>
+        <path d="M8.5 2.5C9.5 2.5 10.3 3.3 10.3 4.3V10.2C10.9 9.7 12.1 9.8 12.6 10.5C13.3 10 14.5 10.2 15 11C15.8 10.6 17 11.1 17 12.2V15.4C17 18.8 14.6 21.5 11.1 21.5C8.3 21.5 6.4 19.9 5.3 17.5L3.4 13.7C2.9 12.7 3.7 11.6 4.8 11.9C5.5 12.1 6.2 12.7 6.7 13.3V4.3C6.7 3.3 7.5 2.5 8.5 2.5Z" fill="${safeColor}" stroke="#FFFFFF" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M10.3 10.5V13.1M12.6 10.8V13.3M14.9 11.3V13.6" stroke="#FFFFFF" stroke-width="1.15" stroke-opacity="0.78" stroke-linecap="round"/>
       `;
       break;
 
@@ -138,8 +136,18 @@ export function buildCursorCssValue(
     state === "grabbing" ||
     state === "col-resize";
 
-  const hotX = isCentered ? Math.round(clamped / 2) : Math.max(2, Math.round(clamped * 0.14));
-  const hotY = isCentered ? Math.round(clamped / 2) : Math.max(2, Math.round(clamped * 0.14));
+  const hotX =
+    state === "pointer"
+      ? Math.round(clamped * 0.35)
+      : isCentered
+        ? Math.round(clamped / 2)
+        : Math.max(2, Math.round(clamped * 0.14));
+  const hotY =
+    state === "pointer"
+      ? Math.max(2, Math.round(clamped * 0.11))
+      : isCentered
+        ? Math.round(clamped / 2)
+        : Math.max(2, Math.round(clamped * 0.14));
 
   const fallback =
     state === "pointer"
